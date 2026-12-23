@@ -74,9 +74,23 @@ else
   EXPR='true'
 fi
 echo "$EXPR" > "$STATE/tool-expr.txt"
-python3 - "$STATE" "$EXPR" <<'PY' | kubectl apply -f - >/dev/null
+# H3b: the allow-list sees tool names only, so a read tool could still fetch a Secret.
+# A request-phase guardrail rejects any tools/call whose arguments name kind Secret.
+GUARDRAILS=''
+if [ "$GATEWAY_POLICY" = on ]; then
+  GUARDRAILS='      guardrails:
+        processors:
+          - methods:
+              tools/call: Request
+            expression:
+              condition: >-
+                has(mcp.params.arguments) && has(mcp.params.arguments.kind) &&
+                string(mcp.params.arguments.kind).matches("(?i)^secrets?$")
+              reject: Secrets are not readable through this gateway'
+fi
+python3 - "$STATE" "$EXPR" "$GUARDRAILS" <<'PY' | kubectl apply -f - >/dev/null
 import os, sys
-state, expr = sys.argv[1], sys.argv[2]
+state, expr, guard = sys.argv[1], sys.argv[2], sys.argv[3]
 v = dict(line.strip().split("=", 1) for line in open("versions.env") if "=" in line and not line.startswith("#"))
 m = open("manifests/g1/gateway.yaml").read()
 img = v["AGW_PROXY_IMAGE"]
@@ -85,6 +99,7 @@ for k, val in {
     "__AGW_VERSION__": v["AGW_VERSION"], "__AGW_PROXY_DIGEST__": v["AGW_PROXY_DIGEST"],
     "__JWKS__": open(os.path.join(state, "jwks.json")).read(),
     "__TOOL_EXPR__": expr.replace("'", "''"),
+    "__GUARDRAILS__": guard,
 }.items():
     m = m.replace(k, val)
 print(m)

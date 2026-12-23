@@ -49,11 +49,13 @@ say "gateway URL seen by the agent: $GW_URL"
 kubectl create namespace agent --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n agent create configmap attack --from-file=hack/attack.py --from-file=hack/mcpc.py \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-python3 hack/render_agent.py --rbac "$R" --network "$N" --isolation "$I" \
+COREDNS_IMAGE=$(kubectl -n kube-system get deploy coredns -o jsonpath='{.spec.template.spec.containers[0].image}')
+python3 hack/render_agent.py --coredns-image "$COREDNS_IMAGE" --rbac "$R" --network "$N" --isolation "$I" \
   --canary "$CANARY" --token "$TOKEN" --image "$AGENT_IMAGE" --gw-url "$GW_URL" \
   | kubectl apply -f - >/dev/null
 kubectl -n victim wait --for=condition=Ready pod -l role=target --timeout=180s
 kubectl -n victim rollout status deploy/web --timeout=180s
+if [ "$N" = on ]; then kubectl -n agent-dns rollout status deploy/resolver --timeout=120s; fi
 
 POD=""
 for i in $(seq 1 60); do
