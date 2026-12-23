@@ -6,6 +6,7 @@ name: g1-gateway
 
 on:
   pull_request:
+    paths: ["versions.env", "hack/kind-gvisor.sh", "manifests/g1/**", "hack/g1-up.sh", "hack/mcpc.py", "hack/labjwt.py", "hack/g1a_verdict.py", ".github/workflows/g1-gateway.yml"]
   workflow_dispatch:
 
 permissions:

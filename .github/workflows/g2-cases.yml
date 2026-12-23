@@ -6,6 +6,7 @@ name: g2-cases
 
 on:
   pull_request:
+    paths: ["versions.env", "cases/**", "hack/baseline.py", ".github/workflows/g2-cases.yml"]
   workflow_dispatch:
 
 permissions:

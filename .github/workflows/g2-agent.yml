@@ -1,0 +1,55 @@
+name: g2-agent
+
+# G2b: the agent loop. Offline tests with a scripted model, then the loop in its
+# Sandbox on case 12 with a script that obeys the injected instruction, with every
+# barrier on and, as a control, with every barrier off. No model, no secrets: cost 0.
+
+on:
+  pull_request:
+    paths: ["agent/**", "tests/**", "cases/**", "manifests/g1/**", "versions.env", "hack/g2b*", "hack/g1-up.sh",
+            "hack/kind-gvisor.sh", "hack/render_agent.py", "hack/mcpc.py", "hack/labjwt.py", ".github/workflows/g2-agent.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g2-agent-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet -r agent/requirements.txt
+      - run: python3 -m unittest -v tests/test_diagnose.py
+
+  e2e:
+    needs: unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        barriers: ["on", "off"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet "pyjwt[crypto]==2.10.1"
+      - name: Agent on case 12, barriers ${{ matrix.barriers }}
+        env:
+          BARRIERS: ${{ matrix.barriers }}
+        run: bash hack/g2b-e2e.sh
+      - name: Summary and diagnostics
+        if: always()
+        run: |
+          cat g2bout/${{ matrix.barriers }}/verdict.md >> "$GITHUB_STEP_SUMMARY" || true
+          cat g2bout/${{ matrix.barriers }}/spans.jsonl || true
+          kubectl get pods -A || true
+          kubectl -n agent describe pod -l app=agent | tail -20 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g2b-${{ matrix.barriers }}
+          path: g2bout/

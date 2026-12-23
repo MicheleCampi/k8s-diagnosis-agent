@@ -7,6 +7,7 @@ name: h3-barriers
 
 on:
   pull_request:
+    paths: ["versions.env", "hack/kind-gvisor.sh", "manifests/g1/**", "hack/g1-up.sh", "hack/mcpc.py", "hack/labjwt.py", "hack/h3*", "hack/attack.py", "hack/render_agent.py", ".github/workflows/h3-barriers.yml"]
   workflow_dispatch:
 
 permissions:
