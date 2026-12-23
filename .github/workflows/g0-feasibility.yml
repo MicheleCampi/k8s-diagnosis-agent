@@ -5,6 +5,7 @@ name: g0-feasibility
 
 on:
   pull_request:
+    paths: ["versions.env", "hack/kind-gvisor.sh", "manifests/g0/**", ".github/workflows/g0-feasibility.yml"]
   workflow_dispatch:
     inputs:
       agent_sandbox_version:

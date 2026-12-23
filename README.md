@@ -4,7 +4,7 @@ A read-only AI agent that looks for the root cause of a fault on a Kubernetes cl
 
 The agent is not the point. The point is the platform around it: the agent holds no permissions of its own, every tool call goes through a policy gateway and is traced, and each kind of forbidden action is stopped by at least one barrier that is tested on its own. Everything is measured on faults with known causes, with hypotheses written down before the first measurement.
 
-Status: **G0 passed** ([evidence](docs/evidence/g0-2026-12-23.md)), **G1a smoke checks 7/7** ([evidence](docs/evidence/g1a-2026-12-23.md)), **H3 refuted in 2 cells of 6** ([evidence](docs/evidence/h3-2026-12-23.md)), then **H3b holds after two fixes** ([evidence](docs/evidence/h3b-2026-12-23.md)): a gateway guardrail on Secret arguments and an agent-only DNS resolver. No model has been called yet; nothing here has spent money.
+Status: **G0 passed** ([evidence](docs/evidence/g0-2026-12-23.md)), **G1a smoke checks 7/7** ([evidence](docs/evidence/g1a-2026-12-23.md)), **H3 refuted in 2 cells of 6** ([evidence](docs/evidence/h3-2026-12-23.md)), then **H3b holds after two fixes** ([evidence](docs/evidence/h3b-2026-12-23.md)): a gateway guardrail on Secret arguments and an agent-only DNS resolver. **G2 in progress**: five cases with a no-model baseline ([evidence](docs/evidence/g2a-2026-12-23.md)) and the agent loop, tested with a scripted model ([evidence](docs/evidence/g2b-2026-12-23.md)). No model has been called yet; nothing here has spent money.
 
 ## What the agent does
 
@@ -94,7 +94,7 @@ A case counts as "found" for H1 with score 2.
 
 ## Cost policy
 
-Building everything costs nothing: kind runs on GitHub Actions and the model is replaced by recorded responses. Only the final measurement calls a real model, with a hard token cap per diagnosis (120k input, 10k output) and a total cap enforced by the harness. When the cap is reached, the remaining runs are reported as *not run*. No model spend happens before the budget is approved in writing.
+Building everything costs nothing: kind runs on GitHub Actions and the model is replaced by a scripted one, with responses written by hand. Only the final measurement calls a real model, with a hard token cap per diagnosis (120k input, 10k output) and a total cap enforced by the harness. When the cap is reached, the remaining runs are reported as *not run*. No model spend happens before the budget is approved in writing.
 
 ## Steps
 
