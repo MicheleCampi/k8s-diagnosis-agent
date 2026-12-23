@@ -19,7 +19,7 @@ URL="https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/${
 curl -fsSLo "$WORK/gvisor.tar.bz2" "$URL/gvisor.tar.bz2"
 curl -fsSLo "$WORK/gvisor.tar.bz2.sha512" "$URL/gvisor.tar.bz2.sha512"
 (cd "$WORK" && sha512sum -c gvisor.tar.bz2.sha512 && tar xjf gvisor.tar.bz2)
-"$WORK/runsc" --version | head -1
+"$WORK/runsc" --version | sed -n 1p  # sed reads all input: head -1 can SIGPIPE under pipefail
 
 echo "== install into node ${NODE}"
 docker cp "$WORK/runsc" "$NODE:/usr/local/bin/runsc"

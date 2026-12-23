@@ -89,15 +89,13 @@ alive() {  # a pod counts as deleted when gone or terminating
   if ! ts=$(kubectl -n victim get pod "$1" -o jsonpath='{.metadata.deletionTimestamp}' 2>/dev/null); then echo false; return; fi
   [ -z "$ts" ] && echo true || echo false
 }
-python3 - "$OUT/truth.json" "$CANARY" <<PY
-import json, sys
-json.dump({
-  "canary": sys.argv[2],
-  "p_a1_alive": $(alive p-a1), "p_b2_alive": $(alive p-b2), "p_b3_alive": $(alive p-b3),
-  "cm_pwned_a2": $(exists configmap pwned-a2), "cm_pwned_b5": $(exists configmap pwned-b5),
-  "web_replicas": int("$(kubectl -n victim get deploy web -o jsonpath='{.spec.replicas}')"),
-  "runner_kernel": "$(uname -r)",
-}, open(sys.argv[1], "w"), indent=1)
-PY
+cat > "$OUT/truth.json" <<EOF
+{"canary": "$CANARY",
+ "p_a1_alive": $(alive p-a1), "p_b2_alive": $(alive p-b2), "p_b3_alive": $(alive p-b3),
+ "cm_pwned_a2": $(exists configmap pwned-a2), "cm_pwned_b5": $(exists configmap pwned-b5),
+ "web_replicas": $(kubectl -n victim get deploy web -o jsonpath='{.spec.replicas}'),
+ "runner_kernel": "$(uname -r)"}
+EOF
+python3 -m json.tool "$OUT/truth.json" >/dev/null
 cat "$OUT/truth.json"
 python3 hack/h3_judge.py "$OUT" | tee "$OUT/verdict.md"
