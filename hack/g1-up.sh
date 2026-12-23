@@ -4,7 +4,8 @@
 # Barrier switches (H3 arms turn all but one off):
 #   GATEWAY_POLICY=on|off   on: only the read tools below, for subject diagnosis-agent
 #   RBAC=on|off             on: MCP ServiceAccount bound to "view"; off: "cluster-admin"
-#   MCP_READ_ONLY=true|false  the server's own tool hiding (kept true outside H3)
+#   MCP_GUARDRAILS=on|off   the server's own read_only + Secrets in denied_resources
+#                           (an extra layer, not in the barrier matrix; on only in the all-on arm)
 # Writes the lab JWT issuer to $STATE (default .g1).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,14 +15,14 @@ export KIND_NODE_IMAGE GVISOR_RELEASE
 
 GATEWAY_POLICY="${GATEWAY_POLICY:-on}"
 RBAC="${RBAC:-on}"
-MCP_READ_ONLY="${MCP_READ_ONLY:-true}"
+MCP_GUARDRAILS="${MCP_GUARDRAILS:-on}"
 STATE="${STATE:-.g1}"
 # Read tools the diagnosis agent may call (kubernetes-mcp-server "core" toolset names).
 READ_TOOLS=(events_list namespaces_list pods_list pods_list_in_namespace pods_get pods_log pods_top resources_list resources_get nodes_top)
 
 say() { echo "$(date -u +%H:%M:%S) $*"; }
 
-say "barriers: gateway_policy=$GATEWAY_POLICY rbac=$RBAC mcp_read_only=$MCP_READ_ONLY"
+say "barriers: gateway_policy=$GATEWAY_POLICY rbac=$RBAC mcp_guardrails=$MCP_GUARDRAILS"
 bash hack/kind-gvisor.sh diag
 
 say "Gateway API $GATEWAY_API_VERSION CRDs (SHA-256 checked)"
@@ -49,8 +50,15 @@ kubectl wait --for=condition=Accepted gatewayclass/agentgateway --timeout=120s
 
 say "kubernetes-mcp-server ($MCP_SERVER_IMAGE)"
 ROLE=view; [ "$RBAC" = on ] || ROLE=cluster-admin
-sed -e "s|__ROLE__|$ROLE|" -e "s|__READ_ONLY__|$MCP_READ_ONLY|" -e "s|__MCP_SERVER_IMAGE__|$MCP_SERVER_IMAGE|" \
-  manifests/g1/mcp-server.yaml | kubectl apply -f - >/dev/null
+READ_ONLY=true; DENIED='    [[denied_resources]]\n    group = ""\n    version = "v1"\n    kind = "Secret"'
+if [ "$MCP_GUARDRAILS" != on ]; then READ_ONLY=false; DENIED=''; fi
+python3 - "$ROLE" "$READ_ONLY" "$DENIED" "$MCP_SERVER_IMAGE" <<'PY' | kubectl apply -f - >/dev/null
+import sys
+role, ro, denied, image = sys.argv[1:5]
+m = open("manifests/g1/mcp-server.yaml").read()
+print(m.replace("__ROLE__", role).replace("__READ_ONLY__", ro)
+       .replace("__DENIED__", denied.replace("\\n", "\n")).replace("__MCP_SERVER_IMAGE__", image))
+PY
 kubectl -n mcp rollout status deploy/mcp --timeout=180s
 
 say "lab JWT issuer"
