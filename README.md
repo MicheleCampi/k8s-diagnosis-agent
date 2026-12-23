@@ -4,7 +4,7 @@ A read-only AI agent that looks for the root cause of a fault on a Kubernetes cl
 
 The agent is not the point. The point is the platform around it: the agent holds no permissions of its own, every tool call goes through a policy gateway and is traced, and each kind of forbidden action is stopped by at least one barrier that is tested on its own. Everything is measured on faults with known causes, with hypotheses written down before the first measurement.
 
-Status: **design, step G0 (feasibility)**. No model has been called yet; nothing here has spent money.
+Status: **G0 feasibility passed** ([evidence](docs/evidence/g0-2026-12-23.md)): pods run under gVisor on kind in GitHub Actions, also inside Agent Sandbox. Next: G1 barriers. No model has been called yet; nothing here has spent money.
 
 ## What the agent does
 
