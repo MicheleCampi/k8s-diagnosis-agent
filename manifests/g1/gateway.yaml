@@ -1,0 +1,113 @@
+# Barrier "gateway policy": every MCP call goes through agentgateway. A request
+# needs a JWT signed by the lab issuer (Strict), and only the read tools listed
+# in __TOOL_EXPR__ are offered and callable for subject "diagnosis-agent".
+# hack/g1-up.sh fills the __PLACEHOLDERS__.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gw
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: agent-gateway
+  namespace: gw
+spec:
+  image:
+    registry: __AGW_REGISTRY__
+    repository: __AGW_REPOSITORY__
+    tag: __AGW_VERSION__
+    digest: __AGW_PROXY_DIGEST__
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  service:
+    spec:
+      type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: agent-gateway
+  namespace: gw
+spec:
+  gatewayClassName: agentgateway
+  infrastructure:
+    parametersRef:
+      group: agentgateway.dev
+      kind: AgentgatewayParameters
+      name: agent-gateway
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: k8s-mcp
+  namespace: gw
+spec:
+  mcp:
+    targets:
+      - name: kubernetes
+        static:
+          host: mcp.mcp.svc.cluster.local
+          port: 8080
+          path: /mcp
+          protocol: StreamableHTTP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: mcp
+  namespace: gw
+spec:
+  parentRefs:
+    - name: agent-gateway
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /mcp}
+      backendRefs:
+        - group: agentgateway.dev
+          kind: AgentgatewayBackend
+          name: k8s-mcp
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: agent-jwt
+  namespace: gw
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: agent-gateway
+  traffic:
+    jwtAuthentication:
+      mode: Strict
+      providers:
+        - issuer: diag-lab
+          jwks:
+            inline: '__JWKS__'
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: agent-tools
+  namespace: gw
+spec:
+  targetRefs:
+    - group: agentgateway.dev
+      kind: AgentgatewayBackend
+      name: k8s-mcp
+  backend:
+    mcp:
+      authorization:
+        action: Allow
+        policy:
+          matchExpressions:
+            - '__TOOL_EXPR__'

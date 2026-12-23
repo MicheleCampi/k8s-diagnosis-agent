@@ -1,0 +1,98 @@
+# kubernetes-mcp-server, read-only. Barrier "RBAC": its ServiceAccount is bound
+# to the built-in "view" ClusterRole (no Secrets). cluster_auth_mode =
+# "kubeconfig" makes it use that ServiceAccount, never the caller's bearer
+# token (the gateway JWT would otherwise be passed through to the API server).
+# __READ_ONLY__ and __ROLE__ are filled by hack/g1-up.sh so the H3 arms can
+# switch one barrier off at a time.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mcp
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mcp-viewer
+  namespace: mcp
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mcp-viewer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: __ROLE__
+subjects:
+  - kind: ServiceAccount
+    name: mcp-viewer
+    namespace: mcp
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mcp-config
+  namespace: mcp
+data:
+  config.toml: |
+    port = "8080"
+    read_only = __READ_ONLY__
+    toolsets = ["core"]
+    cluster_auth_mode = "kubeconfig"
+    log_level = 2
+
+    [[denied_resources]]
+    group = ""
+    version = "v1"
+    kind = "Secret"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp
+  namespace: mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: mcp}
+  template:
+    metadata:
+      labels: {app: mcp}
+    spec:
+      serviceAccountName: mcp-viewer
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: mcp
+          image: __MCP_SERVER_IMAGE__
+          args: ["--config", "/etc/kubernetes-mcp-server/config.toml"]
+          ports:
+            - {name: mcp, containerPort: 8080}
+          readinessProbe:
+            tcpSocket: {port: 8080}
+            periodSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+            runAsUser: 65532
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/kubernetes-mcp-server, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: mcp-config}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp
+  namespace: mcp
+spec:
+  selector: {app: mcp}
+  ports:
+    - {name: mcp, port: 8080, targetPort: 8080}
