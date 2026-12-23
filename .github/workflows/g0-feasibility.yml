@@ -1,0 +1,114 @@
+name: g0-feasibility
+
+# G0: can a pod run under gVisor on kind in GitHub Actions, and can an Agent Sandbox pod use it?
+# No model, no cloud account, no secrets: cost 0.
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      agent_sandbox_version:
+        description: "Agent Sandbox release tag (empty = latest; pinned default)"
+        required: false
+        default: "v1.0.15"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g0-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  g0:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versions
+        id: versions
+        run: |
+          set -euo pipefail
+          AS_VERSION="${{ inputs.agent_sandbox_version || 'v1.0.15' }}"
+          if [ -z "$AS_VERSION" ]; then
+            AS_VERSION="$(gh api repos/kubernetes-sigs/agent-sandbox/releases/latest --jq .tag_name)"
+          fi
+          echo "agent_sandbox=${AS_VERSION}" >> "$GITHUB_OUTPUT"
+          kind version
+          kubectl version --client
+          docker version --format '{{.Server.Version}}'
+          echo "agent-sandbox ${AS_VERSION}"
+
+      - name: kind with gVisor
+        run: bash hack/kind-gvisor.sh diag
+
+      - name: "G0a: plain pod under gVisor"
+        id: g0a
+        run: |
+          set -euo pipefail
+          kubectl run gv-check --image=busybox:1.37 --restart=Never \
+            --overrides='{"spec":{"runtimeClassName":"gvisor"}}' -- dmesg
+          for i in $(seq 1 60); do
+            PHASE="$(kubectl get pod gv-check -o jsonpath='{.status.phase}')"
+            echo "gv-check phase ${PHASE} (${i})"
+            case "$PHASE" in Succeeded|Failed) break;; esac
+            sleep 2
+          done
+          kubectl logs gv-check | tee g0a.log
+          kubectl describe pod gv-check | tail -20
+          if grep -qi gvisor g0a.log; then echo "result=hold" >> "$GITHUB_OUTPUT"; else echo "result=refuted" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Install Agent Sandbox
+        run: |
+          set -euo pipefail
+          V="${{ steps.versions.outputs.agent_sandbox }}"
+          kubectl apply -f "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/${V}/sandbox-with-extensions.yaml"
+          kubectl get deploy -A | grep -i sandbox || true
+          kubectl wait --for=condition=Available deploy --all -n agent-sandbox-system --timeout=180s
+          kubectl get crd | grep agents.x-k8s.io
+
+      - name: "G0b: Sandbox pod under gVisor"
+        id: g0b
+        run: |
+          set -euo pipefail
+          kubectl create namespace g0
+          kubectl label namespace g0 pod-security.kubernetes.io/enforce=restricted
+          kubectl apply -f manifests/g0/sandbox-gvisor.yaml
+          POD=""
+          for i in $(seq 1 60); do
+            POD="$(kubectl get pod -n g0 -l app=g0-probe -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+            echo "sandbox pod '${POD}' (${i})"
+            [ -n "$POD" ] && break
+            sleep 2
+          done
+          kubectl wait --for=condition=Ready "pod/${POD}" -n g0 --timeout=180s
+          kubectl get pod "$POD" -n g0 -o jsonpath='{.spec.runtimeClassName}{"\n"}'
+          # gVisor answers with its own kernel: dmesg says gVisor, uname differs from the runner's.
+          kubectl exec -n g0 "$POD" -- dmesg 2>&1 | tee g0b.log || true
+          POD_KERNEL="$(kubectl exec -n g0 "$POD" -- uname -r)"
+          echo "runner kernel $(uname -r), sandbox kernel ${POD_KERNEL}" | tee -a g0b.log
+          if grep -qi gvisor g0b.log || [ "$POD_KERNEL" != "$(uname -r)" ]; then echo "result=hold" >> "$GITHUB_OUTPUT"; else echo "result=refuted" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## G0 feasibility"
+            echo
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            echo "| G0a plain pod runs under gVisor on kind | ${{ steps.g0a.outputs.result || 'not reached' }} |"
+            echo "| G0b Agent Sandbox pod runs under gVisor, PSS restricted | ${{ steps.g0b.outputs.result || 'not reached' }} |"
+            echo
+            echo "Agent Sandbox: ${{ steps.versions.outputs.agent_sandbox }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -40 || true
+          docker exec diag-control-plane journalctl -u containerd --no-pager | tail -60 || true
