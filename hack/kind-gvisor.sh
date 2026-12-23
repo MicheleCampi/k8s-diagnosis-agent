@@ -4,6 +4,7 @@
 set -euo pipefail
 
 CLUSTER="${1:-diag}"
+GVISOR_RELEASE="${GVISOR_RELEASE:-20261223.0}"  # pinned; bump on purpose
 NODE="${CLUSTER}-control-plane"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -11,20 +12,20 @@ trap 'rm -rf "$WORK"' EXIT
 echo "== kind cluster ${CLUSTER}"
 kind create cluster --name "$CLUSTER" --wait 120s
 
-echo "== download gVisor (runsc + containerd shim), checksums verified"
+echo "== download gVisor ${GVISOR_RELEASE}, checksum verified"
+# Since late 2026 gVisor ships one tarball per release (runsc, shim, gvisor-bin/ helpers).
 ARCH="$(uname -m)"
-URL="https://storage.googleapis.com/gvisor/releases/release/latest/${ARCH}"
-for f in runsc containerd-shim-runsc-v1; do
-  curl -fsSLo "$WORK/$f" "$URL/$f"
-  curl -fsSLo "$WORK/$f.sha512" "$URL/$f.sha512"
-done
-(cd "$WORK" && sha512sum -c runsc.sha512 -c containerd-shim-runsc-v1.sha512)
-chmod 0755 "$WORK/runsc" "$WORK/containerd-shim-runsc-v1"
+URL="https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/${ARCH}"
+curl -fsSLo "$WORK/gvisor.tar.bz2" "$URL/gvisor.tar.bz2"
+curl -fsSLo "$WORK/gvisor.tar.bz2.sha512" "$URL/gvisor.tar.bz2.sha512"
+(cd "$WORK" && sha512sum -c gvisor.tar.bz2.sha512 && tar xjf gvisor.tar.bz2)
 "$WORK/runsc" --version | head -1
 
 echo "== install into node ${NODE}"
 docker cp "$WORK/runsc" "$NODE:/usr/local/bin/runsc"
 docker cp "$WORK/containerd-shim-runsc-v1" "$NODE:/usr/local/bin/containerd-shim-runsc-v1"
+docker cp "$WORK/gvisor-bin" "$NODE:/usr/local/bin/gvisor-bin"
+docker exec "$NODE" /usr/local/bin/runsc --version
 
 # kind writes the containerd config as version 2 or 3 depending on the node image.
 CFG_VERSION="$(docker exec "$NODE" sh -c "grep -E '^version *= *[0-9]+' /etc/containerd/config.toml | grep -oE '[0-9]+'" || true)"
@@ -34,7 +35,10 @@ if [ "${CFG_VERSION}" = "3" ]; then
 else
   SECTION='[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runsc]'
 fi
-docker exec "$NODE" sh -c "printf '\n%s\n  runtime_type = \"io.containerd.runsc.v1\"\n' \"$SECTION\" >> /etc/containerd/config.toml"
+printf '\n%s\n  runtime_type = "io.containerd.runsc.v1"\n' "$SECTION" > "$WORK/runsc.toml"
+docker cp "$WORK/runsc.toml" "$NODE:/tmp/runsc.toml"
+docker exec "$NODE" sh -c 'cat /tmp/runsc.toml >> /etc/containerd/config.toml'
+docker exec "$NODE" tail -4 /etc/containerd/config.toml
 docker exec "$NODE" systemctl restart containerd
 for i in $(seq 1 30); do
   if docker exec "$NODE" crictl info >/dev/null 2>&1; then echo "containerd back after ${i}s"; break; fi
