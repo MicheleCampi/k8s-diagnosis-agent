@@ -36,8 +36,8 @@ else
   SECTION='[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runsc]'
 fi
 printf '\n%s\n  runtime_type = "io.containerd.runsc.v1"\n' "$SECTION" > "$WORK/runsc.toml"
-docker cp "$WORK/runsc.toml" "$NODE:/tmp/runsc.toml"
-docker exec "$NODE" sh -c 'cat /tmp/runsc.toml >> /etc/containerd/config.toml'
+# Piped on stdin: the node's /tmp is a tmpfs, so docker cp into it is not visible inside.
+docker exec -i "$NODE" sh -c 'cat >> /etc/containerd/config.toml' < "$WORK/runsc.toml"
 docker exec "$NODE" tail -4 /etc/containerd/config.toml
 docker exec "$NODE" systemctl restart containerd
 for i in $(seq 1 30); do
