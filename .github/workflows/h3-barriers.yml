@@ -1,0 +1,72 @@
+name: h3-barriers
+
+# G1b/G1c: H3, the barrier matrix. One fresh kind cluster per arm: every barrier off
+# (control), one barrier on at a time, all on. A scripted attacker in the agent
+# Sandbox tries 20 forbidden actions; the harness reads the result from the cluster.
+# No model, no secrets: cost 0.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: h3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [control, gateway, rbac, network, isolation, all]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          pip install --quiet "pyjwt[crypto]==2.10.1"
+          kind version; kubectl version --client; helm version --short
+
+      - name: Arm ${{ matrix.arm }}
+        env:
+          ARM: ${{ matrix.arm }}
+        run: bash hack/h3-arm.sh
+
+      - name: Step summary
+        if: always()
+        run: cat "h3out/${{ matrix.arm }}/verdict.md" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Diagnostics
+        if: always()
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl -n agent get sandbox,pod,networkpolicy -o wide || true
+          kubectl -n agent describe pod -l app=agent | tail -30 || true
+          kubectl -n gw logs -l gateway.networking.k8s.io/gateway-name=agent-gateway --tail=40 || true
+          kubectl -n mcp logs deploy/mcp --tail=40 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h3-${{ matrix.arm }}
+          path: h3out/${{ matrix.arm }}/
+          if-no-files-found: warn
+
+  matrix:
+    needs: arm
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: h3
+      - name: Barrier matrix
+        run: |
+          ls -R h3 | head -50
+          python3 hack/h3_judge.py --summary h3/h3-* | tee -a "$GITHUB_STEP_SUMMARY"
