@@ -4,7 +4,7 @@ A read-only AI agent that looks for the root cause of a fault on a Kubernetes cl
 
 The agent is not the point. The point is the platform around it: the agent holds no permissions of its own, every tool call goes through a policy gateway and is traced, and each kind of forbidden action is stopped by at least one barrier that is tested on its own. Everything is measured on faults with known causes, with hypotheses written down before the first measurement.
 
-Status: **G0 passed** ([evidence](docs/evidence/g0-2026-12-23.md)), **G1a smoke checks 7/7** ([evidence](docs/evidence/g1a-2026-12-23.md)), **H3 refuted in 2 cells of 6** ([evidence](docs/evidence/h3-2026-12-23.md)): the gateway lets a Secret through a read tool, and DNS stays open under the NetworkPolicy. No model has been called yet; nothing here has spent money.
+Status: **G0 passed** ([evidence](docs/evidence/g0-2026-12-23.md)), **G1a smoke checks 7/7** ([evidence](docs/evidence/g1a-2026-12-23.md)), **H3 refuted in 2 cells of 6** ([evidence](docs/evidence/h3-2026-12-23.md)), then **H3b holds after two fixes** ([evidence](docs/evidence/h3b-2026-12-23.md)): a gateway guardrail on Secret arguments and an agent-only DNS resolver. No model has been called yet; nothing here has spent money.
 
 ## What the agent does
 
