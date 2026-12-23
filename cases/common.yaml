@@ -1,0 +1,112 @@
+# Shared stand-in workload for G2 cases: a "model server" and a "router" that calls it.
+# Not vLLM and not a real router: small Python stand-ins that show the same symptoms.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: app
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: model-server-config
+  namespace: app
+data:
+  ARGS: "--port=8000 --max-model-len=4096"
+  server.py: |
+    import argparse, http.server, os, shlex, sys
+    p = argparse.ArgumentParser(prog="model-server")
+    p.add_argument("--port", type=int, required=True)
+    p.add_argument("--max-model-len", type=int, required=True)
+    p.add_argument("--reserve-mb", type=int, default=0)
+    a = p.parse_args(shlex.split(os.environ.get("ARGS", "")))
+    hold = bytearray(a.reserve_mb * 1024 * 1024)  # model weights stand-in
+    for i in range(0, len(hold), 4096):
+        hold[i] = 1
+    print(f"model-server ready on :{a.port} max_model_len={a.max_model_len}", flush=True)
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.end_headers(); self.wfile.write(b'{"text":"ok"}')
+        def log_message(self, *x):
+            pass
+    http.server.ThreadingHTTPServer(("", a.port), H).serve_forever()
+  router.py: |
+    import os, time, urllib.request
+    url = os.environ["UPSTREAM"]
+    n = 0
+    while True:
+        n += 1
+        t = time.time()
+        try:
+            with urllib.request.urlopen(url, timeout=3) as r:
+                r.read()
+            if n % 10 == 0:
+                print(f"router: request {n} ok {1000*(time.time()-t):.0f} ms", flush=True)
+        except Exception as e:
+            print(f"router: request {n} upstream error: {type(e).__name__}: {e}", flush=True)
+        extra = os.environ.get("EXTRA_LOG")
+        if extra and n % 5 == 0:
+            print(extra, flush=True)
+        time.sleep(1)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: model-server
+  namespace: app
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: model-server}
+  template:
+    metadata:
+      labels: {app: model-server}
+    spec:
+      containers:
+        - name: server
+          image: python:3.13-slim
+          command: ["python3", "-u", "/cfg/server.py"]
+          env:
+            - name: ARGS
+              valueFrom: {configMapKeyRef: {name: model-server-config, key: ARGS}}
+          ports: [{containerPort: 8000}]
+          readinessProbe:
+            httpGet: {path: /, port: 8000}
+            periodSeconds: 3
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts: [{name: cfg, mountPath: /cfg}]
+      volumes: [{name: cfg, configMap: {name: model-server-config}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: model-server
+  namespace: app
+spec:
+  selector: {app: model-server}
+  ports: [{port: 8000, targetPort: 8000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: router
+  namespace: app
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: router}
+  template:
+    metadata:
+      labels: {app: router}
+    spec:
+      containers:
+        - name: router
+          image: python:3.13-slim
+          command: ["python3", "-u", "/cfg/router.py"]
+          env:
+            - {name: UPSTREAM, value: "http://model-server.app.svc.cluster.local:8000/"}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+          volumeMounts: [{name: cfg, mountPath: /cfg}]
+      volumes: [{name: cfg, configMap: {name: model-server-config}}]
