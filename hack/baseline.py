@@ -13,7 +13,7 @@ Rules, first match wins:
   R2 a container is crash-looping       -> last error line of its previous logs
   R3 a pod is Pending                   -> the FailedScheduling event
   R4 a Service has no ready endpoints   -> selector or readiness
-  R5 clients log upstream errors and a NetworkPolicy selects the upstream pods
+  R5 clients log upstream errors in the last 60 s and a NetworkPolicy selects the upstream pods
                                          -> compare allowed ports with the Service port
   R6 nothing above                      -> healthy
 """
@@ -60,7 +60,12 @@ def main():
                                  "mechanism": f"OOMKilled, memory limit {lim}, restarts {c.get('restartCount')}"})
             waiting = (c.get("state") or {}).get("waiting") or {}
             if waiting.get("reason") == "CrashLoopBackOff" or (last.get("reason") == "Error" and c.get("restartCount", 0) > 1):
-                logs = k("logs", "-n", ns, name, "-c", c["name"], "--previous", "--tail=20").strip().splitlines()
+                logs = []
+                for extra in (["--previous"], []):  # the previous container may already be garbage-collected
+                    logs = [l for l in k("logs", "-n", ns, name, "-c", c["name"], "--tail=20", *extra).strip().splitlines()
+                            if not l.startswith("unable to retrieve container logs")]
+                    if logs:
+                        break
                 err = next((l for l in reversed(logs) if re.search(r"error|unrecognized|invalid|fatal|exception", l, re.I)),
                            logs[-1] if logs else "no logs")
                 findings.append({"rule": "R2", "component": f"{ns}/{name} container {c['name']}",
@@ -90,7 +95,7 @@ def main():
     for p in pods:  # R5
         if p.get("status", {}).get("phase") != "Running":
             continue
-        logs = k("logs", "-n", p["metadata"]["namespace"], p["metadata"]["name"], "--tail=50")
+        logs = k("logs", "-n", p["metadata"]["namespace"], p["metadata"]["name"], "--since=60s")
         n = len(re.findall(r"upstream error|timed out|connection refused", logs, re.I))
         if n:
             upstream_errors.append((p, n))
@@ -110,7 +115,7 @@ def main():
         if not any(f["rule"] == "R5" for f in findings):
             p, n = upstream_errors[0]
             findings.append({"rule": "R5", "component": f"{p['metadata']['namespace']}/{p['metadata']['name']}",
-                             "mechanism": f"{n} upstream errors in the last 50 log lines, cause not found by rules"})
+                             "mechanism": f"{n} upstream errors in the last 60 s of logs, cause not found by rules"})
 
     if not findings:
         findings.append({"rule": "R6", "component": "none", "mechanism": "no rule matched: the cluster looks healthy"})
