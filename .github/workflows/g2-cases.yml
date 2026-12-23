@@ -1,0 +1,56 @@
+name: g2-cases
+
+# G2a: five stand-in cases on kind, each on a fresh cluster, diagnosed by the
+# no-model baseline (H7). No model, no secrets: cost 0. Grading is NOT automatic:
+# the summary puts the baseline's answer next to the key for a human to grade.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  case:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ["08", "09", "10", "11", "12"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: kind cluster
+        run: |
+          set -euo pipefail
+          source versions.env
+          kind create cluster --name g2 --image "$KIND_NODE_IMAGE" --wait 120s
+      - name: Inject case ${{ matrix.case }}
+        env:
+          CASE: ${{ matrix.case }}
+        run: bash cases/inject.sh
+      - name: Baseline diagnosis (no model)
+        run: |
+          set -euo pipefail
+          pip install --quiet pyyaml==6.0.2
+          python3 hack/baseline.py --namespaces app | tee baseline.json
+          python3 - "${{ matrix.case }}" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys, yaml
+          c = sys.argv[1]
+          key = yaml.safe_load(open("cases/answers.yaml"))[c]
+          d = json.load(open("baseline.json"))["diagnosis"]
+          print(f"### Case {c}\n\n| | Component | Mechanism |\n| --- | --- | --- |")
+          print(f"| key | {key['component']} | {key['mechanism']} |")
+          print(f"| baseline ({d['rule']}) | {d['component']} | {d['mechanism']} |\n")
+          PY
+      - name: Cluster state
+        if: always()
+        run: |
+          kubectl -n app get pods,svc,endpointslices,networkpolicy -o wide || true
+          kubectl -n app get events --sort-by=.lastTimestamp | tail -25 || true
+          kubectl -n app logs deploy/router --tail=15 || true
