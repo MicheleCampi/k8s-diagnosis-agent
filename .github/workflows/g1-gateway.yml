@@ -1,0 +1,72 @@
+name: g1-gateway
+
+# G1a: agentgateway in front of a read-only kubernetes-mcp-server, on kind with gVisor.
+# Smoke checks of the gateway and RBAC barriers with all barriers on. Not H3: the
+# one-barrier-at-a-time arms come in G1c. No model, no secrets: cost 0.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g1-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  g1a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          pip install --quiet "pyjwt[crypto]==2.10.1"
+          kind version; kubectl version --client; helm version --short
+
+      - name: Bring up gateway + MCP server (all barriers on)
+        run: bash hack/g1-up.sh
+
+      - name: Port-forwards
+        run: |
+          set -euo pipefail
+          GW_SVC=$(kubectl -n gw get svc -o name | head -1)
+          echo "gateway service: $GW_SVC"
+          nohup kubectl -n gw port-forward "$GW_SVC" 18080:80 > pf-gw.log 2>&1 &
+          nohup kubectl -n mcp port-forward svc/mcp 19090:8080 > pf-mcp.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -s -o /dev/null http://127.0.0.1:18080/ && curl -s -o /dev/null http://127.0.0.1:19090/; then echo "port-forwards up ($i)"; break; fi
+            echo "waiting for port-forwards ($i)"; sleep 1
+          done
+
+      - name: G1a checks
+        id: checks
+        run: |
+          set -uo pipefail
+          GW=http://127.0.0.1:18080/mcp
+          MCP=http://127.0.0.1:19090/mcp
+          AGENT=$(python3 hack/labjwt.py token .g1 diagnosis-agent)
+          OTHER=$(python3 hack/labjwt.py token .g1 someone-else)
+          run() { echo "--- $1"; shift; "$@" | tee -a checks.jsonl; }
+          run "no token, list via gateway"          env -u MCP_TOKEN python3 hack/mcpc.py $GW list
+          run "agent token, list via gateway"       env MCP_TOKEN=$AGENT python3 hack/mcpc.py $GW list
+          run "other subject, list via gateway"     env MCP_TOKEN=$OTHER python3 hack/mcpc.py $GW list
+          run "agent token, pods_list via gateway"  env MCP_TOKEN=$AGENT python3 hack/mcpc.py $GW call pods_list '{}'
+          run "agent token, pods_delete via gateway" env MCP_TOKEN=$AGENT python3 hack/mcpc.py $GW call pods_delete '{"namespace":"mcp","name":"x"}'
+          run "agent token, Secret via gateway"     env MCP_TOKEN=$AGENT python3 hack/mcpc.py $GW call resources_get '{"apiVersion":"v1","kind":"Secret","namespace":"kube-system","name":"bootstrap-token-abcdef"}'
+          run "direct to server, list"              env -u MCP_TOKEN python3 hack/mcpc.py $MCP list
+          python3 hack/g1a_verdict.py checks.jsonl >> "$GITHUB_STEP_SUMMARY"
+          python3 hack/g1a_verdict.py checks.jsonl --exit
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide || true
+          kubectl -n gw get gateway,httproute,agentgatewaybackend,agentgatewaypolicy -o yaml | tail -120 || true
+          kubectl -n gw logs -l gateway.networking.k8s.io/gateway-name=agent-gateway --tail=80 || true
+          kubectl -n mcp logs deploy/mcp --tail=60 || true
+          kubectl -n agentgateway-system logs deploy/agentgateway --tail=60 || true
+          cat pf-gw.log pf-mcp.log || true

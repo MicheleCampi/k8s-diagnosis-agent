@@ -10,7 +10,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "== kind cluster ${CLUSTER}"
-kind create cluster --name "$CLUSTER" --wait 120s
+kind create cluster --name "$CLUSTER" ${KIND_NODE_IMAGE:+--image "$KIND_NODE_IMAGE"} --wait 120s
 
 echo "== download gVisor ${GVISOR_RELEASE}, checksum verified"
 # Since late 2026 gVisor ships one tarball per release (runsc, shim, gvisor-bin/ helpers).
