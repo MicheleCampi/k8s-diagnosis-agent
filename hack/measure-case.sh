@@ -24,5 +24,7 @@ if [ "${REHEARSAL:-off}" = on ]; then
   say "is the evidence readable by the agent?"
   kubectl -n agent exec -i "$POD" -- python3 - "$CASE" < hack/evidence_probe.py | tee "$OUT/evidence.jsonl"
 fi
+say "no-model baseline on the same cluster (H7)"
+python3 hack/baseline.py --namespaces app > "$OUT/baseline.json"
 say "diagnoses: $MODELS, $RUNS runs each, at most $BUDGET_USD USD"
 python3 hack/measure.py --budget-usd "$BUDGET_USD" --runs "$RUNS" --models "$MODELS" --out "$OUT" -- bash hack/diagnose-once.sh | tee "$OUT/ledger.md"
