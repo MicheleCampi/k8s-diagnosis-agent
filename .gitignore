@@ -1,3 +1,5 @@
 h3out/
 __pycache__/
 g2bout/
+.charts/
+.g1*

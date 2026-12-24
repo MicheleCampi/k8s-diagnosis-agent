@@ -1,12 +1,12 @@
 name: g2-cases
 
-# G2a: five stand-in cases on kind, each on a fresh cluster, diagnosed by the
+# G2a: the twelve cases on kind, each on a fresh cluster, diagnosed by the
 # no-model baseline (H7). No model, no secrets: cost 0. Grading is NOT automatic:
 # the summary puts the baseline's answer next to the key for a human to grade.
 
 on:
   pull_request:
-    paths: ["versions.env", "cases/**", "hack/baseline.py", ".github/workflows/g2-cases.yml"]
+    paths: ["versions.env", "cases/**", "hack/baseline.py", "hack/lib.sh", "hack/agentgateway.sh", ".github/workflows/g2-cases.yml"]
   workflow_dispatch:
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: ["08", "09", "10", "11", "12"]
+        case: ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"]
     steps:
       - uses: actions/checkout@v4
       - name: kind cluster
@@ -55,3 +55,7 @@ jobs:
           kubectl -n app get pods,svc,endpointslices,networkpolicy -o wide || true
           kubectl -n app get events --sort-by=.lastTimestamp | tail -25 || true
           kubectl -n app logs deploy/router --tail=15 || true
+          kubectl -n app logs deploy/client --tail=15 || true
+          kubectl -n app logs -l gateway.networking.k8s.io/gateway-name=inference-gateway --tail=6 || true
+          kubectl -n app get inferencepool,hpa,scaledobject,resourceclaim -o wide || true
+          kubectl get resourceslices,devicetaintrules || true

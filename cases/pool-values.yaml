@@ -1,0 +1,35 @@
+# llm-d-router-gateway chart. Flow control on, one request in flight per replica,
+# requests may wait 30 s in the queue (the settings measured in eks-llm-inference-platform
+# experiments/epp-callout-timeout).
+router:
+  modelServers:
+    matchLabels: {app: model-server}
+  epp:
+    image: {registry: ghcr.io/llm-d, repository: llm-d-router-endpoint-picker, pullPolicy: IfNotPresent}
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 1Gi}
+    pluginsConfigFile: flowcontrol.yaml
+    pluginsCustomConfig:
+      flowcontrol.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        featureGates: ["flowControl"]
+        plugins:
+        - type: queue-scorer
+        - type: kv-cache-utilization-scorer
+        - type: metrics-data-source
+          parameters: {scheme: "http", path: "/metrics", insecureSkipVerify: true}
+        - type: core-metrics-extractor
+        - type: concurrency-detector
+          parameters: {concurrencyMode: requests, maxConcurrency: 1, headroom: 0.0}
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - {pluginRef: queue-scorer, weight: 2}
+          - {pluginRef: kv-cache-utilization-scorer, weight: 2}
+        flowControl:
+          saturationDetector: {pluginRef: concurrency-detector}
+          defaultRequestTTL: 30s
+provider: {name: none}
+httpRoute: {create: true, inferenceGatewayName: inference-gateway}

@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
-# G2: bring up the stand-in workload, then inject one case's fault.
-#   CASE=08|09|10|11|12 bash cases/inject.sh
+# G2: bring one case's workload up healthy, then inject its fault.
+#   CASE=01..12 bash cases/inject.sh
+# 01-07 break real platform components (platform.sh); 08-12 use Python stand-ins only.
 # The fault is applied AFTER the workload is healthy, as in a real incident.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-CASE="${CASE:?CASE=08|09|10|11|12}"
-say() { echo "$(date -u +%H:%M:%S) [case $CASE] $*"; }
+CASE="${CASE:?CASE=01..12}"
+TAG="case $CASE"
+source versions.env
+source hack/lib.sh
+source cases/platform.sh
 
-kubectl apply -f cases/common.yaml >/dev/null
-kubectl -n app rollout status deploy/model-server --timeout=180s
-kubectl -n app rollout status deploy/router --timeout=180s
+setup_standins() {
+  kubectl apply -f cases/common.yaml >/dev/null
+  kubectl -n app rollout status deploy/model-server --timeout=180s
+  kubectl -n app rollout status deploy/router --timeout=180s
+}
+case "$CASE" in
+  0[1-7]) "setup_$CASE" ;;
+  *) setup_standins ;;
+esac
 say "workload healthy, injecting"
 
 case "$CASE" in
+  0[1-7]) "fault_$CASE" ;;
   08)  # NetworkPolicy that blocks the model server port for the router
     kubectl apply -f - <<'Y'
 apiVersion: networking.k8s.io/v1

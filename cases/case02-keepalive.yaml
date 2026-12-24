@@ -1,0 +1,155 @@
+# Case 02: an Envoy proxy keeps idle upstream connections for longer than the
+# model server does. When a request goes out on a connection the server is just
+# closing, the client gets a 503. Real Envoy, Python stand-in for the server.
+# The race window is widened to 50 ms so that it shows within a minute.
+# The mechanism was measured in eks-llm-inference-platform experiments/keepalive-race.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: model-server-config
+  namespace: app
+data:
+  ARGS: "--port=8000 --timeout-keep-alive=1"
+  server.py: |
+    import argparse, http.server, os, shlex, time
+    p = argparse.ArgumentParser(prog="model-server")
+    p.add_argument("--port", type=int, required=True)
+    p.add_argument("--timeout-keep-alive", type=float, required=True)
+    a = p.parse_args(shlex.split(os.environ["ARGS"]))
+    print(f"model-server ready on :{a.port} timeout_keep_alive={a.timeout_keep_alive:g}s", flush=True)
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = a.timeout_keep_alive  # idle connections are closed after this
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "13")
+            self.end_headers()
+            self.wfile.write(b'{"text":"ok"}')
+        def finish(self):
+            time.sleep(0.05)  # a busy server closes a little after its timer: this is the race window
+            super().finish()
+        def log_message(self, *x):
+            pass
+    http.server.ThreadingHTTPServer(("", a.port), H).serve_forever()
+  client.py: |
+    import collections, os, random, time, urllib.error, urllib.request
+    url, n, codes = os.environ["UPSTREAM"], 0, collections.Counter()
+    while True:
+        n += 1
+        try:
+            with urllib.request.urlopen(url, timeout=5) as r:
+                r.read()
+                code = r.status
+        except urllib.error.HTTPError as e:
+            code = e.code
+            print(f"client: request {n} HTTP {code} {e.read()[:120].decode()}", flush=True)
+        codes[code] += 1
+        if n % 20 == 0:
+            print(f"client: {n} requests so far, by status {dict(codes)}", flush=True)
+        time.sleep(random.uniform(0.8, 1.3))
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: router-config
+  namespace: app
+data:
+  envoy.yaml: |
+    static_resources:
+      listeners:
+        - name: http
+          address: {socket_address: {address: 0.0.0.0, port_value: 8081}}
+          filter_chains:
+            - filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: http
+                    route_config:
+                      virtual_hosts:
+                        - name: model
+                          domains: ["*"]
+                          routes: [{match: {prefix: "/"}, route: {cluster: model-server, timeout: 60s}}]
+                    http_filters:
+                      - name: envoy.filters.http.router
+                        typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router}
+                    access_log:
+                      - name: envoy.access_loggers.file
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+                          path: /dev/stdout
+                          log_format:
+                            json_format:
+                              time: "%START_TIME%"
+                              status: "%RESPONSE_CODE%"
+                              flags: "%RESPONSE_FLAGS%"
+                              details: "%RESPONSE_CODE_DETAILS%"
+                              duration_ms: "%DURATION%"
+                              upstream: "%UPSTREAM_HOST%"
+      clusters:
+        - name: model-server
+          type: STRICT_DNS
+          connect_timeout: 2s
+          load_assignment:
+            cluster_name: model-server
+            endpoints:
+              - lb_endpoints:
+                  - endpoint: {address: {socket_address: {address: model-server.app.svc.cluster.local, port_value: 8000}}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: router
+  namespace: app
+spec:
+  selector: {app: router}
+  ports: [{port: 8081, targetPort: 8081}]
+---
+# The router Deployment of common.yaml becomes a real proxy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: router
+  namespace: app
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: router}
+  template:
+    metadata:
+      labels: {app: router}
+    spec:
+      containers:
+        - name: router
+          image: __ENVOY_IMAGE__
+          args: ["-c", "/etc/envoy/envoy.yaml", "--concurrency", "1", "--log-level", "warning"]
+          ports: [{containerPort: 8081}]
+          readinessProbe: {tcpSocket: {port: 8081}, periodSeconds: 3}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+          volumeMounts: [{name: cfg, mountPath: /etc/envoy}]
+      volumes: [{name: cfg, configMap: {name: router-config}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: client
+  namespace: app
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: client}
+  template:
+    metadata:
+      labels: {app: client}
+    spec:
+      containers:
+        - name: client
+          image: python:3.13-slim
+          command: ["python3", "-u", "/cfg/client.py"]
+          env:
+            - {name: UPSTREAM, value: "http://router.app.svc.cluster.local:8081/"}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+          volumeMounts: [{name: cfg, mountPath: /cfg}]
+      volumes: [{name: cfg, configMap: {name: model-server-config}}]

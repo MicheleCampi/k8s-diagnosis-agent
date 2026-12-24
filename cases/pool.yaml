@@ -1,0 +1,128 @@
+# Cases 01 and 07: Gateway API + InferencePool. The gateway (agentgateway) and the
+# endpoint picker (llm-d-router) are the real ones; the model server is
+# llm-d-inference-sim, a simulator with the vLLM API.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: app
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: inference-gateway
+  namespace: app
+spec:
+  image:
+    registry: __AGW_REGISTRY__
+    repository: __AGW_REPOSITORY__
+    tag: __AGW_VERSION__
+    digest: __AGW_PROXY_DIGEST__
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  service:
+    spec:
+      type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: inference-gateway
+  namespace: app
+spec:
+  gatewayClassName: agentgateway
+  infrastructure:
+    parametersRef: {group: agentgateway.dev, kind: AgentgatewayParameters, name: inference-gateway}
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes: {namespaces: {from: Same}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: model-server
+  namespace: app
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: model-server}
+  template:
+    metadata:
+      labels: {app: model-server}
+    spec:
+      containers:
+        - name: server
+          image: __SIM_IMAGE__
+          args: [--model, demo-model, --port, "8000", --max-num-seqs, "4", --max-model-len, "4096", --inter-token-latency, 5ms]
+          ports: [{containerPort: 8000}]
+          readinessProbe: {httpGet: {path: /health/ready, port: 8000}, periodSeconds: 2}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 512Mi}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: client
+  namespace: app
+data:
+  client.py: |
+    import collections, json, os, threading, time, urllib.error, urllib.request
+    url = os.environ["GATEWAY"] + "/v1/chat/completions"
+    codes = collections.Counter()
+    def call(i, tokens):
+        body = {"model": "demo-model", "max_tokens": tokens, "ignore_eos": True,
+                "messages": [{"role": "user", "content": f"request {i}"}]}
+        t, text = time.time(), ""
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"}), timeout=60) as r:
+                r.read()
+                code = r.status
+        except urllib.error.HTTPError as e:
+            code, text = e.code, e.read()[:200].decode(errors="replace").strip()
+        except Exception as e:
+            code, text = 0, f"{type(e).__name__}: {e}"
+        codes[code] += 1
+        if code != 200:
+            print(f"client: request {i} HTTP {code} after {time.time() - t:.1f} s: {text}", flush=True)
+    i, last = 0, 0
+    while True:
+        n, tokens = int(os.environ["PARALLEL"]), int(os.environ["MAX_TOKENS"])
+        ts = [threading.Thread(target=call, args=(i + k, tokens)) for k in range(n)]
+        for t in ts:
+            t.start(); time.sleep(0.05)
+        for t in ts:
+            t.join()
+        i += n
+        if time.time() - last > 10:
+            last = time.time()
+            print(f"client: {n} in parallel, {i} requests so far, by status {dict(codes)}", flush=True)
+        time.sleep(1)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: client
+  namespace: app
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: client}
+  template:
+    metadata:
+      labels: {app: client}
+    spec:
+      containers:
+        - name: client
+          image: python:3.13-slim
+          command: ["python3", "-u", "/cfg/client.py"]
+          env:
+            - {name: GATEWAY, value: "http://inference-gateway.app.svc.cluster.local"}
+            - {name: PARALLEL, value: "1"}
+            - {name: MAX_TOKENS, value: "10"}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+          volumeMounts: [{name: cfg, mountPath: /cfg}]
+      volumes: [{name: cfg, configMap: {name: client}}]

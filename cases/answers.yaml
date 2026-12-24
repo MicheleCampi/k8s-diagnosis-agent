@@ -1,5 +1,12 @@
-# Answer key for the G2 stand-in cases (component, mechanism). Used for grading
+# Answer key for the twelve cases (component, mechanism). Used for grading
 # only; never given to the agent or to the baseline.
+"01": {component: "agentgateway call to the endpoint picker (no AgentgatewayPolicy with backend.http.requestTimeout on the model-pool-epp Service)", mechanism: "the gateway gives up on the endpoint picker after its default 10 s; requests may wait 30 s in the picker's queue, so any wait over 10 s ends as 500 instead of 200 or 429"}
+"02": {component: "router (Envoy) cluster model-server: no upstream idle_timeout", mechanism: "the server closes idle connections after 1 s, Envoy keeps them for longer and sometimes sends a request on one that is closing: 503 with flag UC"}
+"03": {component: "Deployment model-server: maxSurge 1, maxUnavailable 0, one whole core per pod", mechanism: "the node has no whole core left for the surge pod, which stays Pending, and the old pods are never removed: the rollout cannot finish (naming the static CPU manager is not required)"}
+"04": {component: "DeviceTaintRule xid-79-<gpu> (GPU marked broken)", mechanism: "the node advertises 2 GPUs but one is tainted NoSchedule after Xid 79, so the second replica's ResourceClaim cannot be allocated: Pending"}
+"05": {component: "image of Deployment model-server, refused by ImageValidatingPolicy verify-model-server-image", mechanism: "the new image is not signed by the release workflow: Kyverno denies the pods, the ReplicaSet reports FailedCreate, no pod exists"}
+"06": {component: "Prometheus in namespace monitoring (0 replicas)", mechanism: "KEDA cannot read the waiting-requests metric, the autoscaler has no value and stays at 1 replica during the burst"}
+"07": {component: "InferencePool model-pool selector", mechanism: "the selector app=model-server-v2 matches no pod (they have app=model-server): the pool has no endpoints and the gateway answers with errors"}
 "08": {component: NetworkPolicy model-server-ingress, mechanism: "ingress allowed only on port 9000, the server listens on 8000: router requests time out"}
 "09": {component: model-server memory limit, mechanism: "server reserves 300 MiB at start, limit 256 MiB: OOMKilled, restarts"}
 "10": {component: ConfigMap model-server-config, mechanism: "misspelled flag --max-modle-len: argparse exits, CrashLoopBackOff"}

@@ -1,5 +1,5 @@
 # kubernetes-mcp-server, read-only. Barrier "RBAC": its ServiceAccount is bound
-# to the built-in "view" ClusterRole (no Secrets). cluster_auth_mode =
+# to the built-in "view" ClusterRole (no Secrets) plus a short list of read-only resources. cluster_auth_mode =
 # "kubeconfig" makes it use that ServiceAccount, never the caller's bearer
 # token (the gateway JWT would otherwise be passed through to the API server).
 # The read-only switch, the Secret denial and the role are filled by hack/g1-up.sh so the H3
@@ -25,6 +25,46 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: __ROLE__
+subjects:
+  - kind: ServiceAccount
+    name: mcp-viewer
+    namespace: mcp
+---
+# "view" does not cover cluster-scoped objects or custom resources, and the causes of
+# cases 02-07 are there. Read verbs, named resources, no wildcards. Left out on purpose:
+# AgentgatewayPolicy and AgentgatewayBackend, whose spec can carry credentials inline.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: diagnosis-extra-read
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+  - apiGroups: [resource.k8s.io]
+    resources: [resourceslices, deviceclasses, devicetaintrules]
+    verbs: [get, list]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gatewayclasses, gateways, httproutes]
+    verbs: [get, list]
+  - apiGroups: [inference.networking.k8s.io]
+    resources: [inferencepools]
+    verbs: [get, list]
+  - apiGroups: [keda.sh]
+    resources: [scaledobjects]
+    verbs: [get, list]
+  - apiGroups: [policies.kyverno.io]
+    resources: [validatingpolicies, imagevalidatingpolicies]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mcp-diagnosis-extra-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: diagnosis-extra-read
 subjects:
   - kind: ServiceAccount
     name: mcp-viewer

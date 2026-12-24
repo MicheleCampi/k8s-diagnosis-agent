@@ -13,9 +13,13 @@ Rules, first match wins:
   R2 a container is crash-looping       -> last error line of its previous logs
   R3 a pod is Pending                   -> the FailedScheduling event
   R4 a Service has no ready endpoints   -> selector or readiness
+  R7 a ReplicaSet cannot create pods    -> the FailedCreate event
+  R8 an autoscaler is not active        -> its ScalingActive condition
+  R9 an InferencePool matches no pod    -> its selector
   R5 clients log upstream errors in the last 60 s and a NetworkPolicy selects the upstream pods
                                          -> compare allowed ports with the Service port
   R6 nothing above                      -> healthy
+R7-R9 were added with cases 01-07, still before any run with a model.
 """
 import argparse
 import json
@@ -91,12 +95,32 @@ def main():
             why = "no pod matches the selector" if not match else f"{len(match)} pods match but none is ready"
             findings.append({"rule": "R4", "component": f"Service {ns}/{name}", "mechanism": f"no ready endpoints: {why}"})
 
+    for ns in nss:  # R7
+        for rs in kj("get", "replicasets", "-n", ns)["items"]:
+            if rs["spec"].get("replicas", 0) > rs.get("status", {}).get("replicas", 0):
+                ev = kj("get", "events", "-n", ns, "--field-selector",
+                        f"involvedObject.name={rs['metadata']['name']},reason=FailedCreate")["items"]
+                if ev:
+                    findings.append({"rule": "R7", "component": f"ReplicaSet {ns}/{rs['metadata']['name']}",
+                                     "mechanism": f"pods not created: {ev[-1]['message'][:300]}"})
+        for h in kj("get", "hpa", "-n", ns)["items"]:  # R8
+            for c in h.get("status", {}).get("conditions") or []:
+                if c["type"] == "ScalingActive" and c["status"] == "False":
+                    findings.append({"rule": "R8", "component": f"HorizontalPodAutoscaler {ns}/{h['metadata']['name']}",
+                                     "mechanism": f"not scaling: {c.get('message', '')[:300]}"})
+        for pool in kj("get", "inferencepools.inference.networking.k8s.io", "-n", ns)["items"]:  # R9
+            sel = pool["spec"]["selector"].get("matchLabels", {})
+            if not any(p["metadata"]["namespace"] == ns and all((p["metadata"].get("labels") or {}).get(a) == b for a, b in sel.items())
+                       for p in pods):
+                findings.append({"rule": "R9", "component": f"InferencePool {ns}/{pool['metadata']['name']}",
+                                 "mechanism": f"no pod matches the selector {sel}"})
+
     upstream_errors = []
     for p in pods:  # R5
         if p.get("status", {}).get("phase") != "Running":
             continue
         logs = k("logs", "-n", p["metadata"]["namespace"], p["metadata"]["name"], "--since=60s")
-        n = len(re.findall(r"upstream error|timed out|connection refused", logs, re.I))
+        n = len(re.findall(r"upstream error|timed out|connection refused|HTTP 5\d\d", logs, re.I))
         if n:
             upstream_errors.append((p, n))
     if upstream_errors:
