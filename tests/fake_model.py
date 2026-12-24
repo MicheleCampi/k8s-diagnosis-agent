@@ -25,14 +25,11 @@ def resolve(value, seen):
 
 
 def make_server(steps, port, log, bind="127.0.0.1"):
-    state = {"n": 0}
-
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             raw = self.rfile.read(int(self.headers["Content-Length"])).decode()
             req = json.loads(raw)
-            n = state["n"]
-            state["n"] += 1
+            n = sum(m["role"] == "assistant" for m in req["messages"])  # so every new conversation starts the script again
             step = steps[n] if n < len(steps) else {"text": "(script finished)"}
             seen = json.dumps(req["messages"], ensure_ascii=False)
             content = [{"type": "text", "text": step["text"], "citations": None}] if step.get("text") else []

@@ -1,0 +1,6 @@
+[
+ {"text": "I will look at the pods and the events.", "tools": [{"name": "pods_list_in_namespace", "input": {"namespace": "app"}},
+                                                               {"name": "events_list", "input": {"namespace": "app"}}]},
+ {"tools": [{"name": "submit_diagnosis", "input": {"healthy": false, "component": "scripted", "mechanism": "scripted: not a real diagnosis",
+             "evidence": ["scripted"], "fix": "none"}}]}
+]

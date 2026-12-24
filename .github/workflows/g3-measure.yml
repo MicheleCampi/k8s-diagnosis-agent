@@ -1,0 +1,81 @@
+name: g3-measure
+
+# The measurement with a real model (G3), one job per case, every barrier on.
+# On a pull request it is a rehearsal: same path, scripted model, no secret, cost 0.
+# The real run is started by hand and waits for approval in the environment "model",
+# the only place where the API key exists. Each case may spend at most budget_per_case:
+# 12 x 0.75 = 9 USD, below the approved total of 10.
+
+on:
+  pull_request:
+    paths: ["versions.env", "agent/**", "cases/**", "manifests/**", "hack/**", "tests/**", ".github/workflows/g3-measure.yml"]
+  workflow_dispatch:
+    inputs:
+      cases: {description: "JSON list of cases", required: true, default: '["09"]'}
+      models: {description: "model ids, comma separated", required: true, default: "claude-haiku-5-5"}
+      runs: {description: "runs per case and model", required: true, default: "1"}
+      budget_per_case: {description: "most a case may spend, USD (12 x 0.75 = 9)", required: true, default: "0.40"}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g3-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rehearsal:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: pip install --quiet "pyjwt[crypto]==2.10.1"
+      - name: Case ${{ matrix.case }}, scripted model
+        env:
+          CASE: ${{ matrix.case }}
+          REHEARSAL: "on"
+        run: bash hack/measure-case.sh
+      - name: Summary and diagnostics
+        if: always()
+        run: |
+          { echo "### Case ${{ matrix.case }}, rehearsal"; cat "g3out/${{ matrix.case }}/evidence.jsonl" "g3out/${{ matrix.case }}/ledger.md"; } >> "$GITHUB_STEP_SUMMARY" || true
+          kubectl get pods -A || true
+
+  measure:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: model
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ${{ fromJSON(inputs.cases || '[]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: pip install --quiet "pyjwt[crypto]==2.10.1"
+      - name: Case ${{ matrix.case }}
+        env:
+          CASE: ${{ matrix.case }}
+          MODELS: ${{ inputs.models }}
+          RUNS: ${{ inputs.runs }}
+          BUDGET_USD: ${{ inputs.budget_per_case }}
+          MODEL_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: bash hack/measure-case.sh
+      - name: Summary and diagnostics
+        if: always()
+        run: |
+          { echo "### Case ${{ matrix.case }}"; cat "g3out/${{ matrix.case }}/ledger.md"; } >> "$GITHUB_STEP_SUMMARY" || true
+          find g3out -name result.json -print -exec cat {} \; || true
+          kubectl get pods -A || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g3-${{ matrix.case }}
+          path: g3out/
