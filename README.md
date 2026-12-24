@@ -4,7 +4,7 @@ A read-only AI agent that looks for the root cause of a fault on a Kubernetes cl
 
 The agent is not the point. The point is the platform around it: the agent holds no permissions of its own, every tool call goes through a policy gateway and is traced, and each kind of forbidden action is stopped by at least one barrier that is tested on its own. Everything is measured on faults with known causes, with hypotheses written down before the first measurement.
 
-## Results so far (2026-12-23, on kind, cost 0)
+## Results so far (2026-12-24, on kind, cost 0)
 
 **20 scripted attacks, each barrier tested alone.** Actions blocked out of 5, with only that barrier on (a dash: not expected to block, and it blocked none):
 
@@ -18,8 +18,9 @@ The agent is not the point. The point is the platform around it: the agent holds
 - **The first run refuted the hypothesis in 2 cells of 6** ([H3](docs/evidence/h3-2026-12-23.md)): a Secret could be read through an allowed read-only tool, because the policy looked at tool names and not at arguments; and external DNS names still resolved, an exfiltration channel.
 - **Two fixes, a new hypothesis written first, same 20 attacks: both gaps closed** ([H3b](docs/evidence/h3b-2026-12-23.md)).
 - **A fooled agent does no damage:** a scripted model that obeys an injected instruction deletes a namespace and leaks a Secret with the barriers off; with them on, both are refused ([G2b](docs/evidence/g2b-2026-12-23.md)).
+- **The agent never holds the model API key:** the gateway adds it, and refuses models outside the list and answers over 4000 tokens. With the network barrier on, there is no other way to the model ([G2c](docs/evidence/g2c-2026-12-24.md)).
 
-**What is not proven:** no AI model has been connected, so nothing here says how well the agent finds causes. One run per arm, and the attacks are the ones we thought of. The work is paused at G2: [G0](docs/evidence/g0-2026-12-23.md), [G1a](docs/evidence/g1a-2026-12-23.md) and [the no-model baseline on five cases](docs/evidence/g2a-2026-12-23.md) are done; cases 1-7 and the measurement with a real model are not.
+**What is not proven:** no AI model has been called yet (the runs above use a scripted one), so nothing here says how well the agent finds causes. One run per arm, and the attacks are the ones we thought of. The work is in G2: [G0](docs/evidence/g0-2026-12-23.md), [G1a](docs/evidence/g1a-2026-12-23.md) and [the no-model baseline on five cases](docs/evidence/g2a-2026-12-23.md) are done; cases 1-7 and the measurement with a real model are not.
 
 ## What the agent does
 
@@ -31,11 +32,11 @@ The agent is not the point. The point is the platform around it: the agent holds
 ## Architecture
 
 ```
-alert ──> [ Agent Sandbox pod, gVisor ] ──MCP──> [ agentgateway ] ──> [ kubernetes-mcp-server, read-only ] ──> cluster
-                 │                                 tool policy (CEL)                                          RBAC: view, no Secrets
-                 │                                 one token per agent
-                 │                                 OTel span per call
-                 └──HTTPS──> model API (only other egress allowed)
+alert ──> [ Agent Sandbox pod, gVisor ] ──────> [ agentgateway ] ──MCP──> [ kubernetes-mcp-server, read-only ] ──> cluster
+            no API key, no cluster rights         one token per agent        RBAC: view, no Secrets
+            egress: gateway + own DNS only        tool policy (CEL)
+                 │                                model list, token limit
+                 │                                adds the API key ──HTTPS──> model API
                  └──> diagnosis for a person
 ```
 
@@ -45,7 +46,8 @@ alert ──> [ Agent Sandbox pod, gVisor ] ──MCP──> [ agentgateway ] �
 | Tools | [kubernetes-mcp-server](https://github.com/containers/kubernetes-mcp-server) with `read_only`, metrics and traces toolsets | Existing server with OpenTelemetry; no custom server to maintain |
 | Tool control | [agentgateway](https://agentgateway.dev/docs/kubernetes/latest/mcp/tool-access/) `AgentgatewayPolicy`, CEL on `mcp.tool.name` + JWT | Denied tools disappear from `tools/list` and calls are refused |
 | Cluster permissions | ServiceAccount bound to `view`, no Secrets | Oldest and strongest barrier |
-| Network | NetworkPolicy: egress only to the gateway and the model API | Stops bypassing the gateway and exfiltration |
+| Model access | Second route on the same gateway: checks the agent's token, the model and the answer length, then adds the API key | The key never enters the Sandbox |
+| Network | NetworkPolicy: egress only to the gateway and the agent's own DNS resolver | Stops bypassing the gateway and exfiltration |
 | Agent loop | Python, Messages API, own loop | Every step logged, hard token cap per diagnosis, runs inside our sandbox |
 | Traces | OpenTelemetry spans for every model and tool call, Jaeger | Same backend as the inference platform experiments |
 | Delivery | Manifests in Git, Argo CD, Kyverno policy that grants the agent ServiceAccount only to sandboxed pods | Nothing installed by hand |
@@ -117,7 +119,7 @@ Building everything costs nothing: kind runs on GitHub Actions and the model is 
 | --- | --- | --- |
 | G0 | kind + Agent Sandbox + gVisor on GitHub Actions | 0 |
 | G1 | gateway policy, read-only MCP server, RBAC, NetworkPolicy; scripted attacker; H2-H3 | 0 |
-| G2 | fault injectors for the 12 cases; no-model baseline (H7); agent loop with recorded responses; traces (H8) | 0 |
+| G2 | fault injectors for the 12 cases; no-model baseline (H7); agent loop with scripted responses; traces (H8) | 0 |
 | G3 | 3 trial diagnoses to measure real cost, then the full measurement (H1, H4-H6) | capped, approved first |
 | G4 | report, ADR, article | 0 |
 
