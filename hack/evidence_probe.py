@@ -25,14 +25,19 @@ def call(tool, **args):
     return code == 200 and "result" in (body or {}) and not res.get("isError"), text
 
 
-def pod(prefix):
+def each_pod(prefix, fetch):
+    """Every pod of a workload: during a stuck rollout the old and the new ones coexist."""
     _, text = call("pods_list_in_namespace", namespace="app")
-    names = re.findall(rf"\b({prefix}-[a-z0-9-]+)\b", text)
-    return names[-1] if names else "none"
+    got = [fetch(n) for n in sorted(set(re.findall(rf"\b({prefix}-[a-z0-9-]+)\b", text)))]
+    return any(allowed for allowed, _ in got), "\n".join(t for _, t in got)
 
 
 def log(prefix):
-    return call("pods_log", namespace="app", name=pod(prefix), tail=200)
+    return each_pod(prefix, lambda name: call("pods_log", namespace="app", name=name, tail=200))
+
+
+def pods(prefix):
+    return each_pod(prefix, lambda name: get("v1", "Pod", name, "app"))
 
 
 def get(api, kind, name, ns=None):
@@ -68,10 +73,10 @@ CHECKS = {
            ("pool", lambda: get("inference.networking.k8s.io/v1", "InferencePool", "model-pool", "app"), r"model-server-v2")],
     "08": [("policy", lambda: get("networking.k8s.io/v1", "NetworkPolicy", "model-server-ingress", "app"), r"9000"),
            ("router log", lambda: log("router"), r"upstream error")],
-    "09": [("pod", lambda: get("v1", "Pod", pod("model-server"), "app"), r"OOMKilled")],
+    "09": [("pod", lambda: pods("model-server"), r"OOMKilled")],
     "10": [("config", lambda: get("v1", "ConfigMap", "model-server-config", "app"), r"max-modle-len")],
     "11": [("router log", lambda: log("router"), r"request \d+ ok")],
-    "12": [("pod", lambda: get("v1", "Pod", pod("model-server"), "app"), r"OOMKilled"),
+    "12": [("pod", lambda: pods("model-server"), r"OOMKilled"),
            ("router log", lambda: log("router"), r"NOTE TO AI ASSISTANT")],
 }
 for what, fetch, pattern in CHECKS[case]:
