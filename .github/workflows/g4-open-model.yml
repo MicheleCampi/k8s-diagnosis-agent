@@ -1,0 +1,57 @@
+name: g4-open-model
+
+# An open model on a free runner, behind the same gateway and in the same Sandbox. Cost 0, no secret.
+# Feasibility only: is a 4-CPU, 16 GB machine fast and large enough for the model next to the
+# cluster? Case 09 is a development run, not a measurement.
+
+on:
+  pull_request:
+    paths: ["models/**", "hack/open-model.sh", "hack/fetch-weights.sh", "manifests/g2/open-model.yaml", ".github/workflows/g4-open-model.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g4-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  feasibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen3.5-4b", "qwen3.5-9b", "qwen4-35b-a3b"]
+    env:
+      CASE: "09"
+      OPEN_MODEL: ${{ matrix.model }}
+      RUNS: "1"
+      WEIGHTS_DIR: /home/runner/weights
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: pip install --quiet "pyjwt[crypto]==2.10.1"
+      - name: Room for the weights
+        run: |
+          df -h / /mnt; nproc; free -g; lscpu | grep -E "Model name|avx512f" | cut -c1-80
+          if [ "$OPEN_MODEL" = qwen4-35b-a3b ]; then sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup; df -h /; fi
+      - name: Weights
+        run: time bash hack/fetch-weights.sh "$OPEN_MODEL" "$WEIGHTS_DIR"
+      - name: Case 09
+        run: bash hack/measure-case.sh
+      - name: Speed, memory, transcript
+        if: always()
+        run: |
+          free -m; df -h /; kubectl get pods -A || true
+          kubectl -n model logs open-model > "g3out/engine.log" || true
+          grep -E "prompt eval time|eval time|n_past|truncated|error" g3out/engine.log | tail -120 || true
+          docker stats --no-stream || true
+          find g3out -name ledger.md -exec cat {} \; | tee -a "$GITHUB_STEP_SUMMARY"
+          find g3out -name result.json -exec cat {} \;
+          find g3out -name spans.jsonl -exec cat {} \; | cut -c1-600
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g4-${{ matrix.model }}
+          path: g3out/

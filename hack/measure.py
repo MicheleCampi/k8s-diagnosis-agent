@@ -21,7 +21,9 @@ import sys
 
 # USD per million tokens (input, output). Haiku at its price for prompts over 100k tokens:
 # the most a diagnosis can cost, not what it is expected to cost.
-CEILING_PRICES = {"claude-haiku-5-5": (0.50, 2.50), "claude-sonnet-5-6": (2.00, 10.00), "scripted": (2.00, 10.00)}
+CEILING_PRICES = {"claude-haiku-5-5": (0.50, 2.50), "claude-sonnet-5-6": (2.00, 10.00), "scripted": (2.00, 10.00),
+                  # Open models served inside the cluster on a free runner: no one is billed.
+                  "qwen3.5-4b": (0, 0), "qwen3.5-9b": (0, 0), "qwen4-35b-a3b": (0, 0)}
 MAX_INPUT_TOKENS, MAX_OUTPUT_TOKENS = 120_000, 10_000  # agent/diagnose.py's caps; a test keeps them equal
 MARGIN = 1.10  # the agent estimates the next prompt before sending it, so it can pass its cap a little
 

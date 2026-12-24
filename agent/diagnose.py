@@ -12,6 +12,9 @@ Env: GW_URL, AGENT_TOKEN      the MCP gateway and the agent's JWT
      MODEL                    model id (no default: the caller chooses and pays)
      ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN   read by the SDK: the gateway and the same JWT.
                               The API key is added by the gateway and never enters the Sandbox
+     EFFORT                   effort sent to the model (default medium); empty sends none, for
+                              open models whose chat template does not know the level
+     MODEL_TIMEOUT_S          seconds to wait for one answer (default 600)
      OUT_DIR                  result.json, transcript.json, spans.jsonl (default /tmp/run)
 """
 import json
@@ -88,7 +91,7 @@ def valid_diagnosis(d):
             and isinstance(d.get("evidence"), list) and all(isinstance(e, str) for e in d["evidence"]))
 
 
-def run(client, mcp, model, tracer):
+def run(client, mcp, model, tracer, effort="medium"):
     """Returns (result, messages). Never raises for a model or tool failure."""
     code, body = mcp.initialize()
     if code != 200:
@@ -104,6 +107,7 @@ def run(client, mcp, model, tracer):
            "tool_calls": [], "not_offered_calls": 0}
     next_input = len(json.dumps([SYSTEM, tools, messages])) // 3  # rough and high, replaced by real usage
     nudged = False
+    extra = {"output_config": {"effort": effort}} if effort else {}
 
     while res["outcome"] is None:
         left_out = MAX_OUTPUT_TOKENS - res["output_tokens"]
@@ -122,7 +126,7 @@ def run(client, mcp, model, tracer):
                 # No `fallbacks`: another model answering would falsify a per-model measurement.
                 # A refusal is recorded as the outcome instead.
                 r = client.messages.create(model=model, max_tokens=min(MAX_TOKENS_PER_CALL, left_out), system=SYSTEM,
-                                           tools=tools, messages=messages, output_config={"effort": "medium"})
+                                           tools=tools, messages=messages, **extra)
             except anthropic.APIError as e:
                 span.set_attribute("error.type", type(e).__name__)
                 res["outcome"], res["error"] = "api_error", f"{type(e).__name__}: {e}"[:300]
@@ -202,10 +206,11 @@ def main():
     tracer = provider.get_tracer("k8s-diagnosis-agent")
     model = os.environ["MODEL"]
     # The SDK's own spans are off: one span per model call, written by this loop.
-    client = anthropic.Anthropic(open_telemetry=False)
+    client = anthropic.Anthropic(open_telemetry=False, timeout=float(os.environ.get("MODEL_TIMEOUT_S", "600")))
     with tracer.start_as_current_span("invoke_agent k8s-diagnosis") as root:
         root.set_attribute("gen_ai.operation.name", "invoke_agent")
-        res, messages = run(client, Client(os.environ["GW_URL"], os.environ.get("AGENT_TOKEN")), model, tracer)
+        res, messages = run(client, Client(os.environ["GW_URL"], os.environ.get("AGENT_TOKEN")), model, tracer,
+                            os.environ.get("EFFORT", "medium"))
         root.set_attribute("diagnosis.outcome", res["outcome"])
     provider.shutdown()
     with open(os.path.join(out, "transcript.json"), "w") as f:

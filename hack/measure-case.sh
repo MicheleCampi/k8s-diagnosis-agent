@@ -3,6 +3,7 @@
 #   CASE=01..12 MODELS=id[,id] RUNS=3 BUDGET_USD=0.75 MODEL_API_KEY=... bash hack/measure-case.sh
 #   CASE=01..12 REHEARSAL=on bash hack/measure-case.sh     scripted model, cost 0: checks that the
 #       agent can read the evidence of the case and that the whole path works
+#   CASE=01..12 OPEN_MODEL=name WEIGHTS_DIR=dir RUNS=3 bash hack/measure-case.sh    open model on the CPU, cost 0
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source hack/lib.sh
@@ -13,6 +14,10 @@ OUT="g3out/$CASE"
 if [ "${REHEARSAL:-off}" = on ]; then
   export MODELS=scripted MODEL_API_KEY=lab-key SCRIPT=tests/scripts/reads-and-submits.json
   RUNS=2 BUDGET_USD=0.75
+fi
+if [ -n "${OPEN_MODEL:-}" ]; then
+  : "${WEIGHTS_DIR:?}"
+  export MODELS=$OPEN_MODEL MODEL_API_KEY=lab-key BUDGET_USD=0 EFFORT= MODEL_TIMEOUT_S=1800
 fi
 : "${MODELS:?}" "${RUNS:?}" "${BUDGET_USD:?}" "${MODEL_API_KEY:?}"
 mkdir -p "$OUT"

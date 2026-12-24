@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # One cluster with the agent in its Sandbox, the MCP server and the model behind the gateway.
-#   BARRIERS=on|off MODELS=id[,id] MODEL_API_KEY=... [SCRIPT=file.json] bash hack/bench-up.sh
-# SCRIPT: a scripted model answers inside the cluster, cost 0. Without it the gateway
-# calls the real API, which costs money.
+#   BARRIERS=on|off MODELS=id[,id] MODEL_API_KEY=... [SCRIPT=file.json | OPEN_MODEL=name] bash hack/bench-up.sh
+# SCRIPT: a scripted model answers inside the cluster, cost 0.
+# OPEN_MODEL: an open model (models/NAME.env) runs inside the cluster on the CPU, cost 0; needs WEIGHTS_DIR.
+# With neither the gateway calls the real API, which costs money.
 # Writes POD and CANARY to $STATE/bench.env.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -28,6 +29,9 @@ if [ -n "${SCRIPT:-}" ]; then
   kubectl apply -f manifests/g2/fake-model.yaml
   kubectl -n model wait --for=condition=Ready pod/fake-model --timeout=120s
   export MODEL_UPSTREAM=fake-model.model.svc.cluster.local:8099
+elif [ -n "${OPEN_MODEL:-}" ]; then
+  bash hack/open-model.sh "$OPEN_MODEL" "${REASONING_BUDGET:-1024}"
+  export MODEL_UPSTREAM=open-model.model.svc.cluster.local:8099 MODEL_TIMEOUT=1800s
 else
   export MODEL_UPSTREAM=
 fi

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Create a kind cluster whose node can run pods under gVisor (RuntimeClass "gvisor", handler "runsc").
-# Usage: hack/kind-gvisor.sh [cluster-name]
+# Usage: [WEIGHTS_DIR=dir] hack/kind-gvisor.sh [cluster-name]
+# WEIGHTS_DIR: host directory with model weights, mounted read-only in the node at /models.
 set -euo pipefail
 
 CLUSTER="${1:-diag}"
@@ -10,7 +11,11 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "== kind cluster ${CLUSTER}"
-kind create cluster --name "$CLUSTER" ${KIND_NODE_IMAGE:+--image "$KIND_NODE_IMAGE"} --wait 120s
+CONFIG='{kind: Cluster, apiVersion: kind.x-k8s.io/v1alpha4}'
+if [ -n "${WEIGHTS_DIR:-}" ]; then
+  CONFIG="{kind: Cluster, apiVersion: kind.x-k8s.io/v1alpha4, nodes: [{role: control-plane, extraMounts: [{hostPath: \"$(realpath "$WEIGHTS_DIR")\", containerPath: /models, readOnly: true}]}]}"
+fi
+kind create cluster --name "$CLUSTER" ${KIND_NODE_IMAGE:+--image "$KIND_NODE_IMAGE"} --wait 120s --config - <<< "$CONFIG"
 
 echo "== download gVisor ${GVISOR_RELEASE}, checksum verified"
 # Since late 2026 gVisor ships one tarball per release (runsc, shim, gvisor-bin/ helpers).
