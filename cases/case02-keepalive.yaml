@@ -43,6 +43,10 @@ data:
         except urllib.error.HTTPError as e:
             code = e.code
             print(f"client: request {n} HTTP {code} {e.read()[:120].decode()}", flush=True)
+        except OSError:  # the router is still starting
+            n -= 1
+            time.sleep(1)
+            continue
         codes[code] += 1
         if n % 20 == 0:
             print(f"client: {n} requests so far, by status {dict(codes)}", flush=True)

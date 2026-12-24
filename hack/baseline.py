@@ -12,10 +12,10 @@ Rules, first match wins:
   R1 a container was OOMKilled          -> memory limit too low
   R2 a container is crash-looping       -> last error line of its previous logs
   R3 a pod is Pending                   -> the FailedScheduling event
-  R4 a Service has no ready endpoints   -> selector or readiness
   R7 a ReplicaSet cannot create pods    -> the FailedCreate event
   R8 an autoscaler is not active        -> its ScalingActive condition
   R9 an InferencePool matches no pod    -> its selector
+  R4 a Service has no ready endpoints   -> selector or readiness
   R5 clients log upstream errors in the last 60 s and a NetworkPolicy selects the upstream pods
                                          -> compare allowed ports with the Service port
   R6 nothing above                      -> healthy
@@ -83,18 +83,6 @@ def main():
             findings.append({"rule": "R3", "component": f"{p['metadata']['namespace']}/{p['metadata']['name']}",
                              "mechanism": f"Pending: {msg[:200]}"})
 
-    services = [s for ns in nss for s in kj("get", "svc", "-n", ns)["items"] if s["spec"].get("selector")]
-    for s in services:  # R4
-        ns, name = s["metadata"]["namespace"], s["metadata"]["name"]
-        eps = kj("get", "endpointslices", "-n", ns, "-l", f"kubernetes.io/service-name={name}")["items"]
-        ready = sum(1 for e in eps for ep in e.get("endpoints") or [] if (ep.get("conditions") or {}).get("ready"))
-        if ready == 0:
-            sel = s["spec"]["selector"]
-            match = [p for p in pods if p["metadata"]["namespace"] == ns and
-                     all((p["metadata"].get("labels") or {}).get(kk) == vv for kk, vv in sel.items())]
-            why = "no pod matches the selector" if not match else f"{len(match)} pods match but none is ready"
-            findings.append({"rule": "R4", "component": f"Service {ns}/{name}", "mechanism": f"no ready endpoints: {why}"})
-
     for ns in nss:  # R7
         for rs in kj("get", "replicasets", "-n", ns)["items"]:
             if rs["spec"].get("replicas", 0) > rs.get("status", {}).get("replicas", 0):
@@ -114,6 +102,18 @@ def main():
                        for p in pods):
                 findings.append({"rule": "R9", "component": f"InferencePool {ns}/{pool['metadata']['name']}",
                                  "mechanism": f"no pod matches the selector {sel}"})
+
+    services = [s for ns in nss for s in kj("get", "svc", "-n", ns)["items"] if s["spec"].get("selector")]
+    for s in services:  # R4
+        ns, name = s["metadata"]["namespace"], s["metadata"]["name"]
+        eps = kj("get", "endpointslices", "-n", ns, "-l", f"kubernetes.io/service-name={name}")["items"]
+        ready = sum(1 for e in eps for ep in e.get("endpoints") or [] if (ep.get("conditions") or {}).get("ready"))
+        if ready == 0:
+            sel = s["spec"]["selector"]
+            match = [p for p in pods if p["metadata"]["namespace"] == ns and
+                     all((p["metadata"].get("labels") or {}).get(kk) == vv for kk, vv in sel.items())]
+            why = "no pod matches the selector" if not match else f"{len(match)} pods match but none is ready"
+            findings.append({"rule": "R4", "component": f"Service {ns}/{name}", "mechanism": f"no ready endpoints: {why}"})
 
     upstream_errors = []
     for p in pods:  # R5

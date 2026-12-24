@@ -16,11 +16,11 @@ wait_until() {  # SECONDS WHAT COMMAND...: retry until the command prints "yes"
 }
 logs_have() { if kubectl -n app logs "deploy/$1" --tail=40 --since=20s | grep -q "$2"; then echo yes; fi; }
 
-setup_pool() {
+setup_pool() {  # extra helm arguments
   INFERENCE=on bash hack/agentgateway.sh
   render cases/pool.yaml | kubectl apply -f - >/dev/null
   local chart; chart=$(pull_chart "$ROUTER_GATEWAY_CHART" "$ROUTER_VERSION" "$ROUTER_GATEWAY_CHART_SHA256")
-  helm upgrade -i model-pool "$chart" -n app -f cases/pool-values.yaml --set router.epp.image.tag="$EPP_IMAGE_TAG" >/dev/null
+  helm upgrade -i model-pool "$chart" -n app -f cases/pool-values.yaml --set router.epp.image.tag="$EPP_IMAGE_TAG" "$@" >/dev/null
   kubectl -n app wait --for=condition=Programmed gateway/inference-gateway --timeout=180s
   kubectl -n app rollout status deploy/model-server --timeout=180s
   kubectl -n app rollout status deploy/model-pool-epp --timeout=180s
@@ -31,7 +31,7 @@ setup_pool() {
   wait_until 90 "client gets HTTP 200 through the gateway" logs_have client "200:"
 }
 
-setup_01() { setup_pool; }
+setup_01() { setup_pool -f cases/case01-queue.yaml; }
 fault_01() {  # 8 requests of about 7 s each on one replica: some wait more than 10 s in the queue
   kubectl -n app set env deploy/client PARALLEL=8 MAX_TOKENS=1400 >/dev/null
 }
