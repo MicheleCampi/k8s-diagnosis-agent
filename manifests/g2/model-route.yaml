@@ -1,0 +1,59 @@
+# The agent reaches the model only through the gateway, with its own JWT. The
+# gateway adds the API key, so the key never enters the Sandbox.
+# hack/model-route.sh fills the __PLACEHOLDERS__ and creates Secret model-key.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: model
+  namespace: gw
+spec:
+  ai:
+    provider:
+      anthropic: {}
+__UPSTREAM__
+  policies:
+    auth:
+      secretRef:
+        name: model-key
+    ai:
+      routes:
+        # Detect forwards the body as it is and reads usage from the response. The
+        # agent must get thinking blocks back unchanged, so nothing may rewrite them.
+        /v1/messages: Detect
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: model
+  namespace: gw
+spec:
+  parentRefs:
+    - name: agent-gateway
+  rules:
+    - matches:
+        - path: {type: Exact, value: /v1/messages}
+          method: POST
+      timeouts:
+        request: 300s
+      backendRefs:
+        - group: agentgateway.dev
+          kind: AgentgatewayBackend
+          name: model
+---
+# A fooled agent cannot pick a more expensive model or a longer answer.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: model-limits
+  namespace: gw
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: model
+  traffic:
+    authorization:
+      action: Allow
+      policy:
+        matchExpressions:
+          - 'jwt.sub == "diagnosis-agent" && json(request.body).model in [__MODELS__] && json(request.body).max_tokens <= 4000'
