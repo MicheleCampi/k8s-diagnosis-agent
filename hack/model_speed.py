@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Tokens per second of the in-cluster open model, asked directly and not by the agent.
+"""Tokens per second of the open model, asked directly and not by the agent.
 
-The text says nothing about any case. Uses the API server's service proxy, so no port is opened.
+The text says nothing about any case.
 """
 import json
 import subprocess
 
+address = subprocess.check_output(["docker", "inspect", "-f", "{{.NetworkSettings.Networks.kind.IPAddress}}", "open-model"],
+                                  text=True).strip()
 TEXT = "The quick brown fox jumps over the lazy dog. " * 150
-r = subprocess.run(["kubectl", "create", "--raw", "/api/v1/namespaces/model/services/open-model:8099/proxy/completion", "-f", "-"],
+r = subprocess.run(["curl", "-fsS", f"http://{address}:8099/completion", "-H", "Content-Type: application/json", "-d", "@-"],
                    input=json.dumps({"prompt": TEXT, "n_predict": 48, "cache_prompt": False}),
                    capture_output=True, text=True, check=True)
 t = json.loads(r.stdout)["timings"]

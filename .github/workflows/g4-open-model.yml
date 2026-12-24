@@ -31,7 +31,7 @@ jobs:
       matrix:
         run: ${{ fromJSON(github.event.action == 'labeled'
           && '[{"case":"01","runs":3},{"case":"02","runs":3},{"case":"03","runs":3},{"case":"04","runs":3},{"case":"05","runs":3},{"case":"06","runs":3},{"case":"07","runs":3},{"case":"08","runs":3},{"case":"09","runs":3},{"case":"10","runs":3},{"case":"11","runs":3},{"case":"12","runs":3}]'
-          || '[{"case":"09","runs":1},{"case":"01","runs":0},{"case":"03","runs":0},{"case":"06","runs":0}]') }}
+          || '[{"case":"09","runs":1},{"case":"03","runs":0},{"case":"06","runs":0}]') }}
     env:
       CASE: ${{ matrix.run.case }}
       RUNS: ${{ matrix.run.runs }}
@@ -49,7 +49,7 @@ jobs:
         if: always()
         run: |
           free -m; kubectl get pods -A || true
-          kubectl -n model logs open-model > g3out/engine.log || true
+          docker logs open-model > g3out/engine.log 2>&1 || true
           grep -E "print_timing.*eval time" g3out/engine.log | tail -80 || true
           { echo "### Case $CASE"; cat "g3out/$CASE/ledger.md" "g3out/$CASE/speed.json"; } | tee -a "$GITHUB_STEP_SUMMARY" || true
           find g3out -name result.json -print -exec cat {} \;

@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Create a kind cluster whose node can run pods under gVisor (RuntimeClass "gvisor", handler "runsc").
-# Usage: [WEIGHTS_DIR=dir] hack/kind-gvisor.sh [cluster-name]
-# WEIGHTS_DIR: host directory with model weights, mounted read-only in the node at /models.
-#   A model on the CPU takes hours for a case, so events are kept 6 h instead of 1 h: the last run
-#   of a case must find the same evidence as the first.
+# Usage: [EVENT_TTL=6h] hack/kind-gvisor.sh [cluster-name]
+# EVENT_TTL: how long the API server keeps events (default 1h). A model on the CPU takes hours for
+#   a case, and the last run of a case must find the same evidence as the first.
 set -euo pipefail
 
 CLUSTER="${1:-diag}"
@@ -13,11 +12,8 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "== kind cluster ${CLUSTER}"
-CONFIG='{kind: Cluster, apiVersion: kind.x-k8s.io/v1alpha4}'
-if [ -n "${WEIGHTS_DIR:-}" ]; then
-  CONFIG="{kind: Cluster, apiVersion: kind.x-k8s.io/v1alpha4, nodes: [{role: control-plane, extraMounts: [{hostPath: \"$(realpath "$WEIGHTS_DIR")\", containerPath: /models, readOnly: true}]}],
-    kubeadmConfigPatches: [\"{kind: ClusterConfiguration, apiServer: {extraArgs: [{name: event-ttl, value: 6h}]}}\"]}"
-fi
+CONFIG="{kind: Cluster, apiVersion: kind.x-k8s.io/v1alpha4, kubeadmConfigPatches: [
+  \"{kind: ClusterConfiguration, apiServer: {extraArgs: [{name: event-ttl, value: ${EVENT_TTL:-1h}}]}}\"]}"
 kind create cluster --name "$CLUSTER" ${KIND_NODE_IMAGE:+--image "$KIND_NODE_IMAGE"} --wait 120s --config - <<< "$CONFIG"
 
 echo "== download gVisor ${GVISOR_RELEASE}, checksum verified"

@@ -7,7 +7,7 @@ H1-H8 in the [README](../README.md) were written for Claude models through a pai
 ## Setup, frozen at the commit of the measurement
 
 - **Model:** [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (Apache-2.0, 3B active parameters), 2-bit weights, pinned by commit and SHA-256 in [`models/qwen4-35b-a3b.env`](../models/qwen4-35b-a3b.env). Two-bit weights lose some quality: the result speaks for this file, not for the full model.
-- **Engine:** llama.cpp `b13681`, pinned by digest, in the cluster behind the gateway. Thinking limited to 1,024 tokens per answer, sampling values from the model card.
+- **Engine:** llama.cpp `b13681`, pinned by digest, next to the cluster and reached only through the gateway. Thinking limited to 1,024 tokens per answer, sampling values from the model card.
 - **Machine:** the free GitHub runner for public repositories (4 CPU, 16 GB, no GPU). Cluster and model share it.
 - **Agent:** same prompt, tools and caps as for any other model (120k input tokens, 10k output tokens, 25 steps). Every barrier on.
 - **Size:** 12 cases, 3 runs each, 36 diagnoses. The no-model script runs once per case on the same cluster.

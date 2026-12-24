@@ -1,34 +1,19 @@
-# An open model on the CPU, behind the gateway like any other: cost 0.
-# llama.cpp speaks the Messages API, so the agent and the route do not change.
-# hack/open-model.sh fills the __PLACEHOLDERS__; the weights come from the node's /models.
-apiVersion: v1
-kind: Pod
-metadata:
-  name: open-model
-  namespace: model
-  labels: {app: open-model}
-spec:
-  automountServiceAccountToken: false
-  restartPolicy: Never
-  containers:
-    - name: llama-server
-      image: __IMAGE__
-      args: __ARGS__
-      ports: [{containerPort: 8099}]
-      readinessProbe:
-        httpGet: {path: /health, port: 8099}
-        periodSeconds: 5
-      volumeMounts: [{name: weights, mountPath: /models, readOnly: true}]
-      securityContext:
-        allowPrivilegeEscalation: false
-        capabilities: {drop: ["ALL"]}
-  volumes: [{name: weights, hostPath: {path: /models, type: Directory}}]
----
+# The way from the gateway to an open model that runs next to the cluster, not in it.
+# hack/open-model.sh starts llama.cpp on the network of the kind node and fills in its address.
 apiVersion: v1
 kind: Service
 metadata:
   name: open-model
   namespace: model
 spec:
-  selector: {app: open-model}
   ports: [{port: 8099, targetPort: 8099}]
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: open-model
+  namespace: model
+  labels: {kubernetes.io/service-name: open-model}
+addressType: IPv4
+ports: [{port: 8099}]
+endpoints: [{addresses: ["__ADDRESS__"]}]

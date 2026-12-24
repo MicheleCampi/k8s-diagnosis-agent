@@ -113,7 +113,7 @@ A case counts as "found" for H1 with score 2.
 
 ## Cost policy
 
-Building everything costs nothing: kind runs on GitHub Actions and the model is replaced by a scripted one, with responses written by hand. An open model served inside the cluster costs nothing either ([setup and hypotheses](docs/open-model.md)). Only a measurement with a paid model, not planned now, would cost money, with a hard token cap per diagnosis (120k input, 10k output) and a total cap enforced by [the harness](hack/measure.py). A diagnosis starts only if the most it can cost still fits in the cap; the others are reported as *not run*. No model spend happens before the budget is approved in writing.
+Building everything costs nothing: kind runs on GitHub Actions and the model is replaced by a scripted one, with responses written by hand. An open model on the same runner costs nothing either ([setup and hypotheses](docs/open-model.md)). Only a measurement with a paid model, not planned now, would cost money, with a hard token cap per diagnosis (120k input, 10k output) and a total cap enforced by [the harness](hack/measure.py). A diagnosis starts only if the most it can cost still fits in the cap; the others are reported as *not run*. No model spend happens before the budget is approved in writing.
 
 ## Steps
 
