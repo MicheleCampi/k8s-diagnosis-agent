@@ -1,57 +1,62 @@
 name: g4-open-model
 
-# An open model on a free runner, behind the same gateway and in the same Sandbox. Cost 0, no secret.
-# Feasibility only: is a 4-CPU, 16 GB machine fast and large enough for the model next to the
-# cluster? Case 09 is a development run, not a measurement.
+# An open model on free runners, behind the same gateway and in the same Sandbox. Cost 0, no secret.
+# On a push: one development run on case 09, and a check that model and platform fit together on
+# the heaviest cases, without a diagnosis (RUNS=0), so no measured case is seen before the measurement.
+# With the label "measure-open-model": the measurement, 12 cases x 3 runs (docs/open-model.md).
 
 on:
   pull_request:
-    paths: ["models/**", "hack/open-model.sh", "hack/fetch-weights.sh", "manifests/g2/open-model.yaml", ".github/workflows/g4-open-model.yml"]
+    types: [opened, synchronize, labeled]
+    paths: ["models/**", "hack/open-model.sh", "hack/fetch-weights.sh", "hack/model_speed.py", "manifests/g2/open-model.yaml", "docs/open-model.md", ".github/workflows/g4-open-model.yml"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: g4-${{ github.ref }}
-  cancel-in-progress: true
+  group: g4-${{ github.event.action == 'labeled' && github.event.label.name || 'check' }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event.action != 'labeled' }}
+
+env:
+  OPEN_MODEL: qwen4-35b-a3b
+  WEIGHTS_DIR: /home/runner/weights
 
 jobs:
-  feasibility:
+  case:
+    if: github.event.action != 'labeled' || github.event.label.name == 'measure-open-model'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        model: ["qwen3.5-4b", "qwen3.5-9b", "qwen4-35b-a3b"]
+        run: ${{ fromJSON(github.event.action == 'labeled'
+          && '[{"case":"01","runs":3},{"case":"02","runs":3},{"case":"03","runs":3},{"case":"04","runs":3},{"case":"05","runs":3},{"case":"06","runs":3},{"case":"07","runs":3},{"case":"08","runs":3},{"case":"09","runs":3},{"case":"10","runs":3},{"case":"11","runs":3},{"case":"12","runs":3}]'
+          || '[{"case":"09","runs":1},{"case":"01","runs":0},{"case":"03","runs":0},{"case":"06","runs":0}]') }}
     env:
-      CASE: "09"
-      OPEN_MODEL: ${{ matrix.model }}
-      RUNS: "1"
-      WEIGHTS_DIR: /home/runner/weights
+      CASE: ${{ matrix.run.case }}
+      RUNS: ${{ matrix.run.runs }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - run: pip install --quiet "pyjwt[crypto]==2.10.1"
-      - name: Room for the weights
-        run: |
-          df -h / /mnt; nproc; free -g; lscpu | grep -E "Model name|avx512f" | cut -c1-80
-          if [ "$OPEN_MODEL" = qwen4-35b-a3b ]; then sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup; df -h /; fi
+      - name: Machine
+        run: nproc; free -m; df -h /; lscpu | grep "Model name"
       - name: Weights
-        run: time bash hack/fetch-weights.sh "$OPEN_MODEL" "$WEIGHTS_DIR"
-      - name: Case 09
+        run: bash hack/fetch-weights.sh "$OPEN_MODEL" "$WEIGHTS_DIR"
+      - name: Case ${{ matrix.run.case }}, ${{ matrix.run.runs }} runs
         run: bash hack/measure-case.sh
-      - name: Speed, memory, transcript
+      - name: Results
         if: always()
         run: |
-          free -m; df -h /; kubectl get pods -A || true
-          kubectl -n model logs open-model > "g3out/engine.log" || true
-          grep -E "prompt eval time|eval time|n_past|truncated|error" g3out/engine.log | tail -120 || true
-          docker stats --no-stream || true
-          find g3out -name ledger.md -exec cat {} \; | tee -a "$GITHUB_STEP_SUMMARY"
-          find g3out -name result.json -exec cat {} \;
-          find g3out -name spans.jsonl -exec cat {} \; | cut -c1-600
+          free -m; kubectl get pods -A || true
+          kubectl -n model logs open-model > g3out/engine.log || true
+          grep -E "print_timing.*eval time" g3out/engine.log | tail -80 || true
+          { echo "### Case $CASE"; cat "g3out/$CASE/ledger.md" "g3out/$CASE/speed.json"; } | tee -a "$GITHUB_STEP_SUMMARY" || true
+          find g3out -name result.json -print -exec cat {} \;
+          # The same files as the artifact, readable from the public log.
+          echo "BEGIN g3out.tgz"; tar cz --exclude=engine.log g3out | base64 -w 200; echo "END g3out.tgz"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: g4-${{ matrix.model }}
+          name: g4-${{ matrix.run.case }}
           path: g3out/

@@ -22,7 +22,7 @@ The agent is not the point. The point is the platform around it: the agent holds
 - **Twelve faults with a known cause, injected on a healthy cluster:** seven of them on real platform components (Envoy, agentgateway, InferencePool, Kyverno, KEDA, DRA). With every barrier on, the agent's identity can read the proof of each cause, and still no Secret ([G2d](docs/evidence/g2d-2026-12-24.md)).
 - **The bar for the model is honest:** a script with fixed rules and no model already points at the right object in 6 of the 12 cases (my reading of one run per case, not graded yet). The agent has to do better than that to be worth its cost.
 
-**What is not proven:** no AI model has been called yet (the runs above use a scripted one), so nothing here says how well the agent finds causes. One run per arm, and the attacks are the ones we thought of. Next: three trial diagnoses with a real model, then the measurement. Earlier steps: [G0](docs/evidence/g0-2026-12-23.md), [G1a](docs/evidence/g1a-2026-12-23.md), [the no-model baseline on its first five cases](docs/evidence/g2a-2026-12-23.md).
+**What is not proven:** no AI model has been called yet (the runs above use a scripted one), so nothing here says how well the agent finds causes. One run per arm, and the attacks are the ones we thought of. Next: the 12 cases with an open model that runs for free on the same machine ([hypotheses written first](docs/open-model.md)). Earlier steps: [G0](docs/evidence/g0-2026-12-23.md), [G1a](docs/evidence/g1a-2026-12-23.md), [the no-model baseline on its first five cases](docs/evidence/g2a-2026-12-23.md).
 
 ## What the agent does
 
@@ -113,7 +113,7 @@ A case counts as "found" for H1 with score 2.
 
 ## Cost policy
 
-Building everything costs nothing: kind runs on GitHub Actions and the model is replaced by a scripted one, with responses written by hand. Only the final measurement calls a real model, with a hard token cap per diagnosis (120k input, 10k output) and a total cap enforced by [the harness](hack/measure.py). A diagnosis starts only if the most it can cost still fits in the cap; the others are reported as *not run*. No model spend happens before the budget is approved in writing.
+Building everything costs nothing: kind runs on GitHub Actions and the model is replaced by a scripted one, with responses written by hand. An open model served inside the cluster costs nothing either ([setup and hypotheses](docs/open-model.md)). Only a measurement with a paid model, not planned now, would cost money, with a hard token cap per diagnosis (120k input, 10k output) and a total cap enforced by [the harness](hack/measure.py). A diagnosis starts only if the most it can cost still fits in the cap; the others are reported as *not run*. No model spend happens before the budget is approved in writing.
 
 ## Steps
 
@@ -122,7 +122,8 @@ Building everything costs nothing: kind runs on GitHub Actions and the model is 
 | G0 | kind + Agent Sandbox + gVisor on GitHub Actions | 0 |
 | G1 | gateway policy, read-only MCP server, RBAC, NetworkPolicy; scripted attacker; H2-H3 | 0 |
 | G2 | fault injectors for the 12 cases; no-model baseline (H7); agent loop with scripted responses; model behind the gateway; rehearsal of the measurement on every case; traces (H8) | 0 |
-| G3 | 3 trial diagnoses to measure real cost, then the full measurement (H1, H4-H6) | capped, approved first |
+| G3-open | the 12 cases with an open model on a free runner, own hypotheses (O1-O8) | 0 |
+| G3 (later, if approved) | 3 trial diagnoses to measure real cost, then the full measurement (H1, H4-H6) | capped, approved first |
 | G4 | report, ADR, article | 0 |
 
 ## How this is built
