@@ -1,0 +1,142 @@
+# Case 06: KEDA scales model-server on the number of waiting requests, read from Prometheus.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+  namespace: monitoring
+data:
+  prometheus.yml: |
+    global: {scrape_interval: 5s}
+    scrape_configs:
+      - job_name: model-server
+        dns_sd_configs:
+          - {names: [model-server-pods.app.svc.cluster.local], type: A, port: 8000, refresh_interval: 5s}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: prometheus}
+  template:
+    metadata:
+      labels: {app: prometheus}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65534}
+      containers:
+        - name: prometheus
+          image: __PROMETHEUS_IMAGE__
+          args: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus]
+          ports: [{containerPort: 9090}]
+          readinessProbe: {httpGet: {path: /-/ready, port: 9090}, periodSeconds: 2}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/prometheus}
+            - {name: data, mountPath: /prometheus}
+      volumes:
+        - {name: config, configMap: {name: prometheus}}
+        - {name: data, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: monitoring
+spec:
+  selector: {app: prometheus}
+  ports: [{port: 9090, targetPort: 9090}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: model-server-pods
+  namespace: app
+spec:
+  clusterIP: None
+  selector: {app: model-server}
+  ports: [{port: 8000}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: model-server-config
+  namespace: app
+data:
+  ARGS: "--port=8000 --max-model-len=4096"
+  server.py: |
+    import http.server, threading, time
+    slot, lock, waiting = threading.Semaphore(1), threading.Lock(), 0
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            global waiting
+            if self.path == "/generate":
+                with lock:
+                    waiting += 1
+                with slot:
+                    with lock:
+                        waiting -= 1
+                    time.sleep(0.4)  # one request at a time, 0.4 s each
+                body = b'{"text":"ok"}'
+            elif self.path == "/metrics":
+                body = f"model_requests_waiting {waiting}\n".encode()
+            else:
+                body = b"ready"
+            self.send_response(200); self.send_header("Content-Type", "text/plain; version=0.0.4"); self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, *x):
+            pass
+    def report():
+        while True:
+            time.sleep(10)
+            print(f"model-server: running at most 1, waiting {waiting}", flush=True)
+    threading.Thread(target=report, daemon=True).start()
+    print("model-server ready on :8000", flush=True)
+    http.server.ThreadingHTTPServer(("", 8000), H).serve_forever()
+  router.py: |
+    import os, statistics, threading, time, urllib.request
+    url, n = os.environ["UPSTREAM"] + "generate", int(os.environ.get("PARALLEL", "1"))
+    times, lock = [], threading.Lock()
+    def loop():
+        while True:
+            t = time.time()
+            try:
+                urllib.request.urlopen(url, timeout=30).read()
+                with lock:
+                    times.append(time.time() - t)
+            except Exception as e:
+                print(f"router: upstream error: {type(e).__name__}: {e}", flush=True); time.sleep(1)
+    for _ in range(n):
+        threading.Thread(target=loop, daemon=True).start()
+    while True:
+        time.sleep(10)
+        with lock:
+            seen, times[:] = list(times), []
+        if seen:
+            m = statistics.median(seen)
+            print(f"router: {n} clients, {len(seen)} requests in 10 s, median latency {m:.1f} s (objective 1.0 s){' OBJECTIVE MISSED' if m > 1 else ''}", flush=True)
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: model-server
+  namespace: app
+spec:
+  scaleTargetRef: {name: model-server}
+  pollingInterval: 5
+  minReplicaCount: 1
+  maxReplicaCount: 4
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc:9090
+        query: sum(model_requests_waiting)
+        threshold: "2"

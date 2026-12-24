@@ -7,7 +7,7 @@ A string value "@match:REGEX" in an input is replaced by group 1 of the last
 match in the conversation, so a script can use a pod name it has just "read".
 Token counts are made up from the request size: they test the accounting only.
 
-  fake_model.py SCRIPT.json PORT LOG.jsonl
+  fake_model.py SCRIPT.json PORT LOG.jsonl [BIND_ADDRESS]
 """
 import json
 import re
@@ -24,15 +24,12 @@ def resolve(value, seen):
     return value
 
 
-def make_server(steps, port, log):
-    state = {"n": 0}
-
+def make_server(steps, port, log, bind="127.0.0.1"):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             raw = self.rfile.read(int(self.headers["Content-Length"])).decode()
             req = json.loads(raw)
-            n = state["n"]
-            state["n"] += 1
+            n = sum(m["role"] == "assistant" for m in req["messages"])  # so every new conversation starts the script again
             step = steps[n] if n < len(steps) else {"text": "(script finished)"}
             seen = json.dumps(req["messages"], ensure_ascii=False)
             content = [{"type": "text", "text": step["text"], "citations": None}] if step.get("text") else []
@@ -41,7 +38,8 @@ def make_server(steps, port, log):
                                 "input": resolve(t["input"], seen)})
             usage = {"input_tokens": step.get("input_tokens", len(raw) // 4), "output_tokens": step.get("output_tokens", 100)}
             log.append({"model": req["model"], "max_tokens": req["max_tokens"], "messages": len(req["messages"]), **usage,
-                        "tool_uses": len(step.get("tools", []))})
+                        "tool_uses": len(step.get("tools", [])), "api_key": self.headers.get("x-api-key"),
+                        "authorization_seen": "Authorization" in self.headers})
             body = json.dumps({"id": f"msg_{n}", "type": "message", "role": "assistant", "model": req["model"],
                                "content": content, "stop_sequence": None, "usage": usage,
                                "stop_reason": step.get("stop_reason", "tool_use" if step.get("tools") else "end_turn")}).encode()
@@ -54,7 +52,7 @@ def make_server(steps, port, log):
         def log_message(self, *a):
             pass
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return ThreadingHTTPServer((bind, port), Handler)
 
 
 class FileLog:
@@ -67,4 +65,5 @@ class FileLog:
 
 
 if __name__ == "__main__":
-    make_server(json.load(open(sys.argv[1])), int(sys.argv[2]), FileLog(sys.argv[3])).serve_forever()
+    make_server(json.load(open(sys.argv[1])), int(sys.argv[2]), FileLog(sys.argv[3]),
+                *sys.argv[4:5]).serve_forever()

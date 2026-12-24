@@ -1,0 +1,11 @@
+# llm-d-router-gateway chart, default endpoint picker configuration (cases 01 and 07).
+router:
+  modelServers:
+    matchLabels: {app: model-server}
+  epp:
+    image: {registry: ghcr.io/llm-d, repository: llm-d-router-endpoint-picker, pullPolicy: IfNotPresent}
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 1Gi}
+provider: {name: none}
+httpRoute: {create: true, inferenceGatewayName: inference-gateway}

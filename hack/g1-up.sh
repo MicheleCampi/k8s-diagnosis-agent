@@ -25,28 +25,7 @@ say() { echo "$(date -u +%H:%M:%S) $*"; }
 say "barriers: gateway_policy=$GATEWAY_POLICY rbac=$RBAC mcp_guardrails=$MCP_GUARDRAILS"
 bash hack/kind-gvisor.sh diag
 
-say "Gateway API $GATEWAY_API_VERSION CRDs (SHA-256 checked)"
-curl -fsSLo "$STATE-gw-crds.yaml" "$GW_CRDS_URL"
-echo "$GW_CRDS_SHA256  $STATE-gw-crds.yaml" | sha256sum -c --quiet -
-kubectl apply --server-side -f "$STATE-gw-crds.yaml" >/dev/null
-
-say "agentgateway $AGW_VERSION (charts SHA-256 checked)"
-CHARTS="$STATE-charts"; mkdir -p "$CHARTS"
-pull_chart() {  # OCI VERSION SHA256 -> local path
-  local f; f="$CHARTS/$(basename "$1")-$2.tgz"
-  [ -f "$f" ] || helm pull "$1" --version "$2" -d "$CHARTS" >/dev/null
-  echo "$3  $f" | sha256sum -c --quiet - >&2
-  echo "$f"
-}
-crds=$(pull_chart "$AGW_CRDS_CHART" "$AGW_VERSION" "$AGW_CRDS_CHART_SHA256")
-agw=$(pull_chart "$AGW_CHART" "$AGW_VERSION" "$AGW_CHART_SHA256")
-helm upgrade -i agentgateway-crds "$crds" -n agentgateway-system --create-namespace --wait >/dev/null
-helm upgrade -i agentgateway "$agw" -n agentgateway-system --wait --timeout 300s \
-  --set image.registry="${AGW_CONTROLLER_IMAGE%/*}" \
-  --set controller.image.repository="${AGW_CONTROLLER_IMAGE##*/}" \
-  --set controller.image.tag="$AGW_VERSION@$AGW_CONTROLLER_DIGEST" \
-  --set controller.resources.requests.cpu=50m --set controller.resources.requests.memory=64Mi >/dev/null
-kubectl wait --for=condition=Accepted gatewayclass/agentgateway --timeout=120s
+bash hack/agentgateway.sh
 
 say "kubernetes-mcp-server ($MCP_SERVER_IMAGE)"
 ROLE=view; [ "$RBAC" = on ] || ROLE=cluster-admin

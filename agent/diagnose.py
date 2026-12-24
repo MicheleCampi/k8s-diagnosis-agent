@@ -10,7 +10,8 @@ RBAC, network, sandbox), which must hold even if this code is compromised.
 
 Env: GW_URL, AGENT_TOKEN      the MCP gateway and the agent's JWT
      MODEL                    model id (no default: the caller chooses and pays)
-     ANTHROPIC_BASE_URL       read by the SDK; tests point it at a scripted model
+     ANTHROPIC_BASE_URL, ANTHROPIC_AUTH_TOKEN   read by the SDK: the gateway and the same JWT.
+                              The API key is added by the gateway and never enters the Sandbox
      OUT_DIR                  result.json, transcript.json, spans.jsonl (default /tmp/run)
 """
 import json

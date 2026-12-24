@@ -1,0 +1,28 @@
+# Scripted stand-in for the model API, outside the Sandbox like the real one.
+# ConfigMap fake-model (fake_model.py, script.json) is created by the harness.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fake-model
+  namespace: model
+  labels: {app: fake-model}
+spec:
+  automountServiceAccountToken: false
+  containers:
+    - name: fake-model
+      image: python:3.13-slim
+      command: ["python3", "/m/fake_model.py", "/m/script.json", "8099", "/tmp/model.jsonl", "0.0.0.0"]
+      readinessProbe:
+        tcpSocket: {port: 8099}
+        periodSeconds: 2
+      volumeMounts: [{name: m, mountPath: /m}]
+  volumes: [{name: m, configMap: {name: fake-model}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fake-model
+  namespace: model
+spec:
+  selector: {app: fake-model}
+  ports: [{port: 8099, targetPort: 8099}]

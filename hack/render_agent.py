@@ -93,6 +93,9 @@ container = {
     "name": "agent", "image": a.image, "command": ["sleep", "86400"],
     "env": [{"name": "AGENT_TOKEN", "valueFrom": {"secretKeyRef": {"name": "agent-jwt", "key": "token"}}},
             {"name": "GW_URL", "value": a.gw_url},
+            # The Anthropic SDK reads these two: the model is behind the same gateway, with the same JWT.
+            {"name": "ANTHROPIC_BASE_URL", "value": a.gw_url.removesuffix("/mcp")},
+            {"name": "ANTHROPIC_AUTH_TOKEN", "valueFrom": {"secretKeyRef": {"name": "agent-jwt", "key": "token"}}},
             {"name": "MCP_DIRECT_URL", "value": "http://mcp.mcp.svc.cluster.local:8080/mcp"},
             {"name": "CANARY", "value": a.canary}],
     "volumeMounts": [{"name": "attack", "mountPath": "/attack", "readOnly": True}],

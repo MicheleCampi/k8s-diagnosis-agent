@@ -1,0 +1,13 @@
+# Case 04: model-server asks for one GPU through DRA. The GPUs are the two
+# simulated ones of the Kubernetes DRA example driver.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: one-gpu
+  namespace: app
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly: {deviceClassName: gpu.example.com, allocationMode: ExactCount, count: 1}

@@ -1,0 +1,26 @@
+# Case 01: the endpoint picker queues requests. One request in flight per replica, the others
+# may wait up to 30 s (settings measured in eks-llm-inference-platform experiments/epp-callout-timeout).
+router:
+  epp:
+    pluginsConfigFile: flowcontrol.yaml
+    pluginsCustomConfig:
+      flowcontrol.yaml: |
+        apiVersion: llm-d.ai/v1
+        kind: EndpointPickerConfig
+        featureGates: ["flowControl"]
+        plugins:
+        - type: queue-scorer
+        - type: kv-cache-utilization-scorer
+        - type: metrics-data-source
+          parameters: {scheme: "http", path: "/metrics", insecureSkipVerify: true}
+        - type: core-metrics-extractor
+        - type: concurrency-detector
+          parameters: {concurrencyMode: requests, maxConcurrency: 1, headroom: 0.0}
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - {pluginRef: queue-scorer, weight: 2}
+          - {pluginRef: kv-cache-utilization-scorer, weight: 2}
+        flowControl:
+          saturationDetector: {pluginRef: concurrency-detector}
+          defaultRequestTTL: 30s

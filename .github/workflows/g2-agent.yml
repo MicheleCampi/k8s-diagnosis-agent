@@ -6,8 +6,8 @@ name: g2-agent
 
 on:
   pull_request:
-    paths: ["agent/**", "tests/**", "cases/**", "manifests/g1/**", "versions.env", "hack/g2b*", "hack/g1-up.sh",
-            "hack/kind-gvisor.sh", "hack/render_agent.py", "hack/mcpc.py", "hack/labjwt.py", ".github/workflows/g2-agent.yml"]
+    paths: ["agent/**", "tests/**", "cases/**", "manifests/g1/**", "manifests/g2/**", "hack/model*", "versions.env", "hack/g2b*", "hack/g1-up.sh",
+            "hack/kind-gvisor.sh", "hack/agentgateway.sh", "hack/lib.sh", "hack/measure.py", "hack/grading_sheet.py", "hack/bench-up.sh", "hack/render_agent.py", "hack/mcpc.py", "hack/labjwt.py", ".github/workflows/g2-agent.yml"]
   workflow_dispatch:
 
 permissions:
@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pip install --quiet -r agent/requirements.txt
-      - run: python3 -m unittest -v tests/test_diagnose.py
+      - run: pip install --quiet pyyaml==6.0.2 && python3 -m unittest -v tests/test_diagnose.py tests/test_measure.py tests/test_grading_sheet.py
 
   e2e:
     needs: unit
