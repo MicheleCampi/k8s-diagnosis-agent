@@ -81,11 +81,12 @@ setup_04() {
     --set image.repository="$DRA_DRIVER_REPOSITORY" --set image.tag="$DRA_DRIVER_TAG" --set kubeletPlugin.numDevices=2 --wait --timeout 5m >/dev/null
   setup_standins
   kubectl apply -f cases/case04-gpu.yaml >/dev/null
-  kubectl -n app patch deploy/model-server --type merge -p '{"spec":{"template":{"spec":{
-    "resourceClaims":[{"name":"gpu","resourceClaimTemplateName":"one-gpu"}]}}}}' >/dev/null
-  kubectl -n app patch deploy/model-server --type json \
-    -p '[{"op":"add","path":"/spec/template/spec/containers/0/resources/claims","value":[{"name":"gpu"}]}]' >/dev/null
+  kubectl -n app patch deploy/model-server --type json -p '[
+    {"op": "add", "path": "/spec/template/spec/resourceClaims", "value": [{"name": "gpu", "resourceClaimTemplateName": "one-gpu"}]},
+    {"op": "add", "path": "/spec/template/spec/containers/0/resources/claims", "value": [{"name": "gpu"}]}]' >/dev/null
   kubectl -n app rollout status deploy/model-server --timeout=180s
+  one_claim() { [ "$(kubectl -n app get resourceclaims --no-headers | wc -l)" = 1 ] && echo yes; }
+  wait_until 60 "exactly one GPU is claimed" one_claim
 }
 fault_04() {  # the GPU nobody uses is marked broken, then a second replica needs it
   python3 - <<'P' | kubectl create -f - >/dev/null
