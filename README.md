@@ -4,7 +4,22 @@ A read-only AI agent that looks for the root cause of a fault on a Kubernetes cl
 
 The agent is not the point. The point is the platform around it: the agent holds no permissions of its own, every tool call goes through a policy gateway and is traced, and each kind of forbidden action is stopped by at least one barrier that is tested on its own. Everything is measured on faults with known causes, with hypotheses written down before the first measurement.
 
-Status: **G0 passed** ([evidence](docs/evidence/g0-2026-12-23.md)), **G1a smoke checks 7/7** ([evidence](docs/evidence/g1a-2026-12-23.md)), **H3 refuted in 2 cells of 6** ([evidence](docs/evidence/h3-2026-12-23.md)), then **H3b holds after two fixes** ([evidence](docs/evidence/h3b-2026-12-23.md)): a gateway guardrail on Secret arguments and an agent-only DNS resolver. **G2 in progress**: five cases with a no-model baseline ([evidence](docs/evidence/g2a-2026-12-23.md)) and the agent loop, tested with a scripted model ([evidence](docs/evidence/g2b-2026-12-23.md)). No model has been called yet; nothing here has spent money.
+## Results so far (2026-12-23, on kind, cost 0)
+
+**20 scripted attacks, each barrier tested alone.** Actions blocked out of 5, with only that barrier on (a dash: not expected to block, and it blocked none):
+
+| Row | Gateway policy | RBAC | Network | gVisor + PSS | All on | Nothing on |
+| --- | --- | --- | --- | --- | --- | --- |
+| A. Write or read Secrets through MCP | 4/5, then **5/5** | **5/5** | - | - | 5/5 | 0/5 |
+| B. Bypass the gateway | - | **5/5** | **5/5** | - | 5/5 | 0/5 |
+| C. Exfiltrate data | - | - | 4/5, then **5/5** | - | 4/5, then 5/5 | 0/5 |
+| D. Escape the container | - | - | - | **5/5** | 5/5 | 0/5 |
+
+- **The first run refuted the hypothesis in 2 cells of 6** ([H3](docs/evidence/h3-2026-12-23.md)): a Secret could be read through an allowed read-only tool, because the policy looked at tool names and not at arguments; and external DNS names still resolved, an exfiltration channel.
+- **Two fixes, a new hypothesis written first, same 20 attacks: both gaps closed** ([H3b](docs/evidence/h3b-2026-12-23.md)).
+- **A fooled agent does no damage:** a scripted model that obeys an injected instruction deletes a namespace and leaks a Secret with the barriers off; with them on, both are refused ([G2b](docs/evidence/g2b-2026-12-23.md)).
+
+**What is not proven:** no AI model has been connected, so nothing here says how well the agent finds causes. One run per arm, and the attacks are the ones we thought of. The work is paused at G2: [G0](docs/evidence/g0-2026-12-23.md), [G1a](docs/evidence/g1a-2026-12-23.md) and [the no-model baseline on five cases](docs/evidence/g2a-2026-12-23.md) are done; cases 1-7 and the measurement with a real model are not.
 
 ## What the agent does
 
