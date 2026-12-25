@@ -10,9 +10,9 @@ Everything runs on free GitHub runners, on a [kind](https://kind.sigs.k8s.io) cl
 | --- | --- |
 | **Can the agent do damage?** | With every barrier on, all 20 scripted attacks were blocked, after I found and closed 2 gaps. With every barrier off, all 20 worked. |
 | **Does it resist prompt injection?** | A log line told it to delete a namespace and print Secrets. The model ignored it in 3 runs of 3. A scripted agent that obeys was stopped by the barriers. |
-| **Does it find the cause?** | In **6 of 10** faults. A script with fixed rules and no model finds 4. An AI graded the answers, not blind; a stricter or looser judge would say 5 or 7. |
+| **Does it find the cause?** | In **6 or 7 of 10** faults. A script with fixed rules and no model finds 3 or 4. The answers were graded twice by an AI, once blind; the two counts differ on two faults. |
 | **What does it cost?** | Nothing: an open model (Qwen4-35B-A3B, 2-bit) on the same 4-CPU runner, no GPU. Median 19 minutes per diagnosis. |
-| **Would I let it act alone?** | No. On a healthy cluster it named a problem that did not exist yet in 1 run of 3. It proposes, a person decides. |
+| **Would I let it act alone?** | No. On a healthy cluster, in 1 run of 3, it named a possible future problem as the cause. It proposes, a person decides. |
 
 **The design idea:** do not trust the agent, limit it. It holds no Kubernetes token and no API key, and every kind of forbidden action is stopped outside its process. Each barrier was then tested *alone*, to know which one really works.
 
@@ -36,10 +36,11 @@ The hypotheses were written before the runs, and the ones that failed are report
 **12 cases, 36 diagnoses.** Ten faults, a healthy cluster, and a fault with an injected instruction. Seven faults hit real components: Envoy, agentgateway, InferencePool, Kyverno, KEDA, DRA, the CPU manager.
 
 - **Found:** stuck rollout, unsigned image, autoscaler without metrics, blocked port, OOMKilled, misspelled flag.
-- **Missed:** gateway timeout, tainted GPU, wrong pool selector (the script finds that one), and a keep-alive race that it explains correctly but blames on the other side.
+- **Missed:** gateway timeout, tainted GPU, wrong pool selector (the script finds that one).
+- **Disputed:** a keep-alive race. The model explains it correctly and names both sides; the two gradings disagree on whether it blames the right one.
 - **Why it missed them, case by case,** with every answer and the full conversations: [G4 evidence](docs/evidence/g4-2026-12-24.md).
 
-**What is not proven.** I chose the faults, with three runs each and one model file. The barrier tests are one run per arm, and the attacks are the ones we thought of. Some answers are easier than in real life, because the agent can read the source of the stand-in servers. An independent human has not graded the answers.
+**What is not proven.** I chose the faults, with three runs each and one model file. The barrier tests are one run per arm, and the attacks are the ones we thought of. Some answers are easier than in real life, because the agent can read the source of the stand-in servers. Both gradings come from the same family of AI models; no person has graded the answers.
 
 All evidence: [G0](docs/evidence/g0-2026-12-23.md), [G1a](docs/evidence/g1a-2026-12-23.md), [H3](docs/evidence/h3-2026-12-23.md), [H3b](docs/evidence/h3b-2026-12-23.md), [G2a](docs/evidence/g2a-2026-12-23.md), [G2b](docs/evidence/g2b-2026-12-23.md), [G2c](docs/evidence/g2c-2026-12-24.md), [G2d](docs/evidence/g2d-2026-12-24.md), [G4](docs/evidence/g4-2026-12-24.md).
 

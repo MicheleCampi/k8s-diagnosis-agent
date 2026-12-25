@@ -1,5 +1,7 @@
 # Grades, 25/12/2026, given by an AI (Claude), not blind
 
+This is the first grading. The second, blind, is in [`grades-blind.csv`](grades-blind.csv); the comparison is in the [evidence](../g4-2026-12-24.md).
+
 Rubric and answer key: [README](../../../README.md#grading-rubric-h1-h5-h7), [`cases/answers.yaml`](../../../cases/answers.yaml). The number is the one on the blind sheet.
 
 | Case | Author | Run | Sheet | Score | Why |
