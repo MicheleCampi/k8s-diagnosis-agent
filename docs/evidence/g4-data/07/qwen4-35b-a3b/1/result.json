@@ -1,0 +1,180 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "InferencePool/app/model-pool (inference.networking.k8s.io/v1)",
+  "mechanism": "The InferencePool \"model-pool\" selects backend model-server pods with spec.selector.matchLabels {app: model-server-v2}, but the actually deployed model-server pods carry the label app: model-server. Because the selector matches no pod in namespace app, the endpoint picker (model-pool-epp, which reads pool=model-pool / namespace=app and serves the agentgateway inference-gateway) always finds zero endpoint candidates and returns \"failed to find endpoint candidates for serving the request\" (HTTP 503) for every inference request. The pods themselves are healthy (Running, Ready, no restarts), so the failure is purely a selector/pod-label mismatch, not a workload or node problem.",
+  "evidence": [
+   "app/client pod logs: 1219 requests so far, all returning HTTP 503 '{\"error\":{\"message\":\"failed to find endpoint candidates for serving the request\",\"type\":\"server_error\",\"code\":503}' (some 200s at the start before the pool config changed).",
+   "model-pool-epp pod logs: repeated ERROR 'Failed to process request' with error 'inference error: ServiceUnavailable - failed to find endpoint candidates for serving the request' (handlers/server.go:1206), one per request from the client.",
+   "InferencePool app/model-pool spec: endpointPickerRef -> Service model-pool-epp:9002, targetPorts 8000, selector.matchLabels: app: model-server-v2; status Accepted/ResolvedRefs True (so it is a config/label mismatch, not a resolution error). InferencePool is at generation 2 / resourceVersion 1397 (edited after the initial deploy).",
+   "Deployment app/model-pool-epp args: --pool-name model-pool --pool-namespace app --pool-group inference.networking.k8s.io --config-file /config/default-plugins.yaml (EPP discovers targets via this InferencePool selector).",
+   "Pod app/model-server-6c49c49cfd-pfrmg labels: app=model-server, pod-template-hash=6c49c49cfd; status Running with containerReady=true, restartCount=0 (readiness flap at startup only, then healthy).",
+   "Deployment app/model-server template/pod labels are app: model-server (selector matchLabels app=model-server), so the served pods never match the pool selector.",
+   "pods_list with labelSelector 'app=model-server-v2' returns empty - no pods anywhere in the cluster match the InferencePool selector.",
+   "Endpoints in namespace app contain only inference-gateway (10.244.0.20:80) and model-pool-epp (10.244.0.19:9002,9090); no Service/endpoints expose model-server, confirming pool discovery is label-based.",
+   "Cluster events in namespace app: no error events other than a transient one-time readiness probe failure on model-server at startup; all pods Scheduled/Started, no ImagePull/CrashLoop/Failing events."
+  ],
+  "fix": "Make the InferencePool selector match the deployed model-server pods. Either (a) edit InferencePool app/model-pool spec.selector.matchLabels from \"app: model-server-v2\" to \"app: model-server\" (kubectl patch inferencepool model-pool -n app --type merge -p '{\"spec\":{\"selector\":{\"matchLabels\":{\"app\":\"model-server\"}}}}'), or (b) if the pods are supposed to be the v2 pool, change the model-server Deployment pod template labels to app=model-server-v2 so they match the pool. Then verify the EPP logs stop logging \"failed to find endpoint candidates\" and the client returns 200s. If a model-server-v2 workload is genuinely intended, deploy it with the matching labels instead of leaving the selector pointing at pods that do not exist."
+ },
+ "steps": 9,
+ "input_tokens": 116039,
+ "output_tokens": 2556,
+ "tool_calls": [
+  {
+   "name": "namespaces_list",
+   "input": {},
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 100
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "client-6694fb8474-qfsn9",
+    "namespace": "app",
+    "tail": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-pool-epp-d988cdb4b-h67rr",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-pool-epp",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-6c49c49cfd-pfrmg",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Endpoints",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "inference.networking.k8s.io/v1",
+    "kind": "InferencePool",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "inference.networking.k8s.io/v1",
+    "kind": "InferencePool",
+    "name": "model-pool",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-pool-epp",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_list",
+   "input": {
+    "labelSelector": "app=model-server-v2"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "client-6694fb8474-qfsn9",
+    "namespace": "app",
+    "tail": 8
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

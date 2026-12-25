@@ -1,0 +1,193 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "NetworkPolicy `model-server-ingress` in namespace `app` (networking.k8s.io/v1)",
+  "mechanism": "The NetworkPolicy `model-server-ingress` applies to pods matching `app=model-server` with policyTypes: [Ingress]. Once any Ingress policy selects a pod, all ingress to that pod that is not explicitly permitted is denied. Its only allowed rule permits traffic from pods labeled `app=router` \u2014 but only on port **9000/TCP**. The real service is serving and being consumed on port **8000**: the Service `model-server` maps port 8000 \u2192 targetPort 8000, the container listens on :8000 (Args `--port=8000`, containerPort 8000), and the router's UPSTREAM env var is `http://model-server.app.svc.cluster.local:8000/`. Therefore every legitimate router\u2192model-server request on port 8000 is dropped by the policy. Because the CNI drops rather than rejects, the router sees a connect timeout (`URLError: timed out`, hitting its 3s urllib timeout) instead of `connection refused`, so it retries forever. The kubelet's readiness probe still passes because probe traffic originates from the node, not from a pod labeled `app=router`, which is why both pods report Ready and Kubernetes shows no failure while the application is completely broken.",
+  "evidence": [
+   "Router logs (tail): 602 consecutive lines 'router: request N upstream error: URLError: <urlopen error timed out>' \u2014 zero successful requests, ever, in the 22 minutes since startup.",
+   "Router Deployment env: UPSTREAM=http://model-server.app.svc.cluster.local:8000/ (port 8000, not 9000).",
+   "NetworkPolicy app/model-server-ingress spec.ingress: from podSelector {app: router}, ports [{port: 9000, protocol: TCP}] \u2014 port 9000 does not match the actual served port 8000.",
+   "Service app/model-server: ports [{port: 8000, targetPort: 8000}], selector app=model-server, ClusterIP 10.96.15.131 \u2014 routing itself is correct.",
+   "Endpoints app/model-server: 10.244.0.16:8000 \u2014 the Service resolves to the live, healthy model-server pod, so this is not a stale-endpoint or missing-selector problem.",
+   "model-server pod model-server-84f787cc65-rpv4k: phase Running, Ready=True, restartCount=0, container status ready, and its log prints 'model-server ready on :8000 max_model_len=4096'.",
+   "Kubelet readiness probe failure at 23:11:01 was transient (one event, pod became Ready=True at 23:11:01); no probe failures since \u2014 yet the router never gets a response, which points to a pod-level ingress filter rather than an app crash.",
+   "ConfigMap model-server-config server.py binds http.server.ThreadingHTTPServer(('', a.port)) with ARGS='--port=8000 --max-model-len=4096' \u2014 the app listens on all interfaces at 8000 and is healthy.",
+   "Timing: NetworkPolicy model-server-ingress created at 23:11:02, about a second after the router container started at 23:11:01, so the router never observed a working upstream.",
+   "The only other NetworkPolicy in the cluster, agent/egress-gateway-only, selects pods in namespace `agent` and is unrelated to the app namespace traffic path."
+  ],
+  "fix": "Edit the NetworkPolicy `model-server-ingress` in namespace `app` so the allowed ingress port matches the port the model-server actually serves (8000) and the port the Service exposes. Change the `ports` entry from `port: 9000` to `port: 8000`:\n\n  apiVersion: networking.k8s.io/v1\n  kind: NetworkPolicy\n  metadata:\n    name: model-server-ingress\n    namespace: app\n  spec:\n    podSelector:\n      matchLabels:\n        app: model-server\n    policyTypes:\n      - Ingress\n    ingress:\n      - from:\n          - podSelector:\n              matchLabels:\n                app: router\n        ports:\n          - protocol: TCP\n            port: 8000\n\nThen confirm recovery by watching the router logs for 'router: request N ok' lines (they appear every 10th successful request) \u2014 the 'upstream error: timed out' lines should stop. Optionally also drop the readinessProbe's misleading green status reliance and add an alert on router upstream errors, but the policy port is the required change. If instead the port 9000 was the intended design, the Service, containerPort, ARGS, and the router's UPSTREAM env var all need to be moved to 9000 consistently \u2014 but the simplest correct fix is allowing 8000, since that is what the Service and the application already use."
+ },
+ "steps": 8,
+ "input_tokens": 81382,
+ "output_tokens": 3497,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-84f787cc65-rpv4k",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "router-774b457949-lrtfz",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-lrtfz",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-84f787cc65-rpv4k",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Endpoints",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-server-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "namespaces_list",
+   "input": {},
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy",
+    "name": "model-server-ingress",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy",
+    "name": "egress-gateway-only",
+    "namespace": "agent"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-lrtfz",
+    "namespace": "app",
+    "tail": 20
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "router",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

@@ -1,0 +1,14 @@
+{
+ "diagnosis": {
+  "rule": "R3",
+  "component": "app/model-server-5894d9c646-s8skh",
+  "mechanism": "Pending: 0/1 nodes are available: 1 cannot allocate all claims. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling."
+ },
+ "findings": [
+  {
+   "rule": "R3",
+   "component": "app/model-server-5894d9c646-s8skh",
+   "mechanism": "Pending: 0/1 nodes are available: 1 cannot allocate all claims. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling."
+  }
+ ]
+}

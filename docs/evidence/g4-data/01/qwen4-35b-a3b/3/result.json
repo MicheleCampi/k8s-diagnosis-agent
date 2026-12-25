@@ -1,0 +1,141 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "ConfigMap model-pool-epp (flowcontrol.yaml), namespace app \u2014 used by Deployment model-pool-epp (pod model-pool-epp-b899c4fb6-xvfdx)",
+  "mechanism": "The EPP's active flow-control config caps the pool at a single concurrent request: the `concurrency-detector` plugin is configured with `concurrencyMode: requests, maxConcurrency: 1, headroom: 0.0`, and `flowControl.defaultRequestTTL: 30s`. The llm-d inference simulator serves each request slowly (~7-15s), so with 8 client requests in parallel the EPP can only keep one request in flight; the others are queued and then dropped (\"EvictedContextCancelled\"). The dropped requests never get an ext_proc response, so the agentgateway inference-gateway ext_proc client hits its 10s upstream-call timeout (\"failed to initialize extproc client: Status { code: Unavailable, message: upstream call timeout }\") and fails the request with HTTP 500 / error=\"ext_proc failed: no more response messages\". Result: ~25% of requests return 200 and ~75% fail with 500 after exactly 10s, even though all pods are Running and Ready and every endpoint is healthy. The gateway, model-server and network are healthy \u2014 the bottleneck is the artificially tight maxConcurrency=1 in the EPP flow-control config.",
+  "evidence": [
+   "client-7c7c54d6b5-rn9kq logs: 'client: 8 in parallel, 1208 requests so far, by status {200: 302, 500: 906}' and repeated 'request N HTTP 500 after 10.0 s: external processing failed' \u2014 ~75% failure rate, all failures exactly at the 10s mark",
+   "inference-gateway-75959c7c59-mc2kv logs: 'warn http::ext_proc failed to initialize extproc client: Status { code: Unavailable, message: \"upstream call timeout\" } failure_mode=FailOpen' followed by 'error request ... route=app/model-pool ... http.status=500 error=\"ext_proc failed: no more response messages\" reason=ExtProc duration=10002ms'",
+   "inference-gateway same log: successful requests carry inferencepool.selected_endpoint=10.244.0.17:8000 with duration=14671ms / 7478ms \u2014 the backend model-server is healthy but slow, so only one request at a time completes",
+   "model-pool-epp-b899c4fb6-xvfdx logs: 'Flow control request drop summary', poolName=model-pool, totalDropped=6/5/1, counts={\"EvictedContextCancelled\":6} \u2014 the EPP flow controller is actively evicting queued requests",
+   "ConfigMap app/model-pool-epp, key flowcontrol.yaml: featureGates [\"flowControl\"], plugins include 'type: concurrency-detector, parameters: {concurrencyMode: requests, maxConcurrency: 1, headroom: 0.0}', and flowControl: {saturationDetector: {pluginRef: concurrency-detector}, defaultRequestTTL: 30s}",
+   "Services/Endpoints healthy: model-pool-epp (10.96.147.68) endpoints 10.244.0.19:9002,9090; inference-gateway endpoint 10.244.0.20:80; all 4 pods 1/1 Running with 0 restarts",
+   "model-server pod 1/1 Running, llm-d-inference-sim serving demo-model on port 8000, only early startup events (readiness 'connection refused', EPP startup 'NOT_SERVING') which are transient and already cleared"
+  ],
+  "fix": "Raise the concurrency limit in the EPP flow-control config so it matches real capacity. In ConfigMap app/model-pool-epp (key flowcontrol.yaml), change the concurrency-detector parameters from `{concurrencyMode: requests, maxConcurrency: 1, headroom: 0.0}` to a realistic value for the pool (e.g. `maxConcurrency: 8` or higher, matching the number of concurrent client requests the backend can serve, with a small headroom such as 0.1-0.2), or remove the concurrency-detector/flowControl saturation gate entirely if admission control is not needed. Then restart/rollout the model-pool-epp pod (it reads the config at startup) and confirm the client's status mix returns to ~100% 200 and the gateway stops logging \"failed to initialize extproc client ... upstream call timeout\"."
+ },
+ "steps": 7,
+ "input_tokens": 96450,
+ "output_tokens": 3081,
+ "tool_calls": [
+  {
+   "name": "namespaces_list",
+   "input": {},
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "client-7c7c54d6b5-rn9kq",
+    "namespace": "app",
+    "tail": 80
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "inference-gateway-75959c7c59-mc2kv",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-pool-epp-b899c4fb6-xvfdx",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Endpoints",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "inference-gateway",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-pool-epp",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-pool-epp",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-6c49c49cfd-7b9cp",
+    "namespace": "app",
+    "tail": 40
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

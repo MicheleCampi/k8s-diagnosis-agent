@@ -1,0 +1,152 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "NetworkPolicy app/model-server-ingress",
+  "mechanism": "The NetworkPolicy `model-server-ingress` applies an Ingress rule to the pods with label app=model-server, but it only permits traffic from pods labeled app=router on TCP port 9000. The router reaches the model server through Service `model-server` (port 8000 -> targetPort 8000), so all router traffic to port 8000 is dropped by the policy. Every router request to http://model-server.app.svc.cluster.local:8000/ therefore times out. The model server itself is healthy and listening on port 8000; the misconfigured NetworkPolicy is the only fault.",
+  "evidence": [
+   "Router pod logs: 135 consecutive lines 'router: request N upstream error: URLError: <urlopen error timed out>' (timeout=3 in router.py), zero 'ok' lines.",
+   "model-server pod logs: 'model-server ready on :8000 max_model_len=4096'; pod status Running 1/1, Ready=True, restarts=0 \u2014 server is healthy.",
+   "Service app/model-server: selector app=model-server, port 8000 -> targetPort 8000; Endpoints app/model-server: 10.244.0.16:8000 (endpoint is correct, so the pod matches and is reachable at the network level).",
+   "Router Deployment env: UPSTREAM=http://model-server.app.svc.cluster.local:8000/ \u2014 router dials port 8000.",
+   "NetworkPolicy app/model-server-ingress: policyTypes=[Ingress], podSelector app=model-server, ingress rule only allows from podSelector app=router on ports [9000/TCP]. Traffic to port 8000 from the router is not allowed, so it is silently dropped (hence timeouts rather than connection refused).",
+   "Events show only Normal startup events plus one transient readiness-probe 'connection refused' before the server bound its port; no CrashLoop, no scheduling/image problems."
+  ],
+  "fix": "Edit NetworkPolicy `model-server-ingress` in namespace `app` to allow TCP port 8000 (the port the model server actually serves and the Service exposes) instead of 9000 \u2014 e.g. ingress rule: from podSelector app=router, ports [{protocol: TCP, port: 8000}]. Optionally allow 9000 as well if it is intended to remain in use."
+ },
+ "steps": 7,
+ "input_tokens": 62379,
+ "output_tokens": 1874,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-84f787cc65-rpv4k",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-84f787cc65-rpv4k",
+    "namespace": "app",
+    "tail": 100
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-lrtfz",
+    "namespace": "app",
+    "tail": 100
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-server-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "router",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Endpoints",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy",
+    "name": "model-server-ingress",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

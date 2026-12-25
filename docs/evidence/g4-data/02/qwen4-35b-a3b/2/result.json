@@ -1,0 +1,157 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "ConfigMap `model-server-config` in namespace `app` (key `ARGS`: `--port=8000 --timeout-keep-alive=1`) \u2014 consumed by Deployment `model-server`/pod `model-server-5998f88f4c-b2568`",
+  "mechanism": "HTTP keep-alive timeout race against connection reuse. `model-server-config` sets the server's idle keep-alive timeout to 1 second (server.py does `self.timeout = a.timeout_keep_alive` on an `HTTP/1.1` handler), while the client fires a request every 0.8\u20131.3 s (`time.sleep(random.uniform(0.8, 1.3))`) and goes through the `router` Envoy, which pools and reuses upstream connections with no `retry_policy` in its route. The inter-request gap therefore regularly exceeds the 1 s idle timer (the server's own code notes it \"closes a little after its timer: this is the race window\"). When Envoy picks an upstream connection from the pool that the server has just closed \u2014 or is about to close \u2014 the connection is reset before any response byte arrives. Envoy has no retries configured, so it converts that reset straight into a 503 returned to the client. The request is a safe idempotent GET, so nothing downstream is corrupted; the failure is purely a transient 5xx at the edge. Result: ~9% of requests fail with 503, everything else is 200, and no pod ever restarts or becomes unready.",
+  "evidence": [
+   "Pods: client-68d997c546-zprgm, model-server-5998f88f4c-b2568, router-7697bb66f6-mgl49 all 1/1 Running, RESTARTS 0 \u2014 rules out crash-loops, OOMKill, image and scheduling problems.",
+   "Router pod spec: image mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.2, containerPort 8081, mounts ConfigMap `router-config` at /etc/envoy \u2014 the router is Envoy.",
+   "ConfigMap `model-server-config` data: ARGS: `--port=8000 --timeout-keep-alive=1`.",
+   "server.py in that ConfigMap: `protocol_version = \"HTTP/1.1\"`, `timeout = a.timeout_keep_alive  # idle connections are closed after this`, and `def finish(self): time.sleep(0.05)  # a busy server closes a little after its timer: this is the race window`.",
+   "model-server pod log (1 line): `model-server ready on :8000 timeout_keep_alive=1s` \u2014 confirms the 1s value is live in the running container.",
+   "ConfigMap `router-config` envoy.yaml: route `{match: {prefix: \"/\"}, route: {cluster: model-server, timeout: 60s}}` \u2014 no `retry_policy` on the route and no per-connection keepalive/idle settings on the cluster.",
+   "Router access log (envoy) shows 503s interleaved with 200s, always to upstream 10.96.48.1:8000: `{\"details\":\"upstream_reset_before_response_started{connection_termination}\",\"flags\":\"UC\",\"status\":503,\"upstream\":\"10.96.48.1:8000\"}` repeated (e.g. 23:41:29, 23:41:32, 23:41:55, 23:41:59) while neighbours are `\"status\":200,\"flags\":\"-\"`.",
+   "Client log: `client: request 1446 HTTP 503 upstream connect error or disconnect/reset before headers. reset reason: connection termination` and progress line `client: 1860 requests so far, by status {200: 1701, 503: 159}` \u2014 ~8.5% failure rate, not total outage.",
+   "Client Deployment env: UPSTREAM=http://router.app.svc.cluster.local:8081/ \u2014 client only ever talks to the router, so the 503 body is Envoy-generated, not from the app.",
+   "Endpoints model-server has exactly one healthy address 10.244.0.20:8000 \u2192 single backend, so a raced/closed connection cannot be absorbed by another endpoint.",
+   "Only Warning events in namespace `app` are the two initial `Readiness probe failed: ... connection refused` at 23:09:29 (startup, before the listener bound) \u2014 nothing recurring."
+  ],
+  "fix": "Make the keep-alive timeout comfortably longer than the client's inter-request gap, and make Envoy tolerant of a raced close. Two changes, ideally both:\n\n1. Raise the model-server idle timeout \u2014 edit ConfigMap `model-server-config` in namespace `app` and set `ARGS` to `--port=8000 --timeout-keep-alive=15` (any value well above the client's 0.8\u20131.3 s sleep, e.g. 15\u201330 s). Then restart the pods so the new config is picked up: `kubectl rollout restart deployment/model-server -n app` (the ConfigMap is mounted as a volume, but the value is parsed once at startup, so a restart is required).\n\n2. Add retries to the `model-server` cluster route in ConfigMap `router-config` so a connection reset during idle-timeout close is retried instead of surfaced as 503 (the GET is idempotent, so retrying is safe):\n   route:\n     {match: {prefix: \"/\"}, route: {cluster: model-server, timeout: 60s,\n        retry_policy: {retry_on: \"reset,connect-failure,refused-stream,upstream-reset\", num_retries: 2, per_read_timeout: 25s, per_try_timeout: 20s},\n        host: {headers: {connection: {append_upstream: true}}}}\n\nOptionally also set `idle_timeout` / `max_requests_per_connection` on the Envoy cluster so pooled connections are recycled before the upstream's timer expires. After applying, verify the client log's status counter stops accumulating 503s and the router access log no longer shows `upstream_reset_before_response_started{connection_termination}`."
+ },
+ "steps": 6,
+ "input_tokens": 78634,
+ "output_tokens": 3729,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "client-68d997c546-zprgm",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-7697bb66f6-mgl49",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-5998f88f4c-b2568",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-5998f88f4c-b2568",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "router-7697bb66f6-mgl49",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-server-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "router-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "client",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Endpoints",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

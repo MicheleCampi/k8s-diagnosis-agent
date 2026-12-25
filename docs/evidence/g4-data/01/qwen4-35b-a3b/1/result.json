@@ -1,0 +1,152 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "Deployment app/model-server (simulation capacity: max-num-seqs=4, single replica)",
+  "mechanism": "The client sends 8 concurrent /v1/chat/completions requests. The Gateway (agentgateway) routes them through the ext_proc filter to the EPP (model-pool-epp) for the InferencePool model-pool, which forwards to the single model-server pod. That server can only run max-num-seqs=4 sequences and each simulated request takes ~7\u201315s, so concurrent requests queue behind capacity limits. EPP flow control cannot release them before the Gateway's ~10s ext_proc timeout, so the Gateway logs 'failed to initialize extproc client: upstream call timeout' and returns HTTP 500 'ext_proc failed: no more response messages' (client-side: 'external processing failed' after 10.0s). EPP meanwhile drops the stale requests ('Flow control request drop summary ... EvictedContextCancelled'). Result: ~25% of requests succeed (those that fit within the 10s window / fit in the 4-sequence capacity), ~75% fail with 500.",
+  "evidence": [
+   "client pod logs: HTTP 500 'external processing failed' after 10.0s; running totals e.g. {200: 36, 500: 102} with 8 requests in parallel",
+   "inference-gateway pod logs: warn 'http::ext_proc failed to initialize extproc client: Status { code: Unavailable, message: \"upstream call timeout\" } failure_mode=FailOpen' and error 'request ... http.status=500 error=\"ext_proc failed: no more response messages\" reason=ExtProc duration=10001ms' for route app/model-pool",
+   "model-pool-epp pod logs: 'Flow control request drop summary poolName=model-pool counts={\"EvictedContextCancelled\":N}' repeating, confirming EPP is holding/dropping requests before the gateway gives up",
+   "model-server pod logs: llm-d-inference-sim config shows \"max-num-seqs\": 4, inter-token-latency 5ms, single replica (app=model-server pod model-server-6c49c49cfd-7b9cp)",
+   "Successful gateway 200s show long durations (7406ms, 14716ms) with selected_endpoint=10.244.0.17:8000 \u2014 requests that queue past ~10s fail",
+   "All pods are Running 1/1 with no crashloops; HTTPRoute model-pool and InferencePool model-pool are Accepted with ResolvedRefs \u2014 routing/config references are healthy, so the fault is capacity-related, not broken references"
+  ],
+  "fix": "Increase serving capacity relative to the load: scale deployment app/model-server to more replicas (or raise max-num-seqs in its config) so 8 concurrent requests don't queue beyond ~10s, and/or raise EPP flow-control limits (max queue length / max concurrent) and the Gateway's ext_proc timeout so queued requests aren't dropped at 10s. If the workload itself is the outlier, reduce client concurrency."
+ },
+ "steps": 8,
+ "input_tokens": 108395,
+ "output_tokens": 3440,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "client-7c7c54d6b5-rn9kq",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "gateway.networking.k8s.io/v1",
+    "kind": "HTTPRoute"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-pool-epp-b899c4fb6-xvfdx",
+    "namespace": "app",
+    "tail": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "gateway.networking.k8s.io/v1",
+    "kind": "HTTPRoute",
+    "name": "model-pool",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "inference-gateway-75959c7c59-mc2kv",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "inference.networking.k8s.io/v1",
+    "kind": "InferencePool",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-6c49c49cfd-7b9cp",
+    "namespace": "app",
+    "tail": 40
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "inference.networking.k8s.io/v1",
+    "kind": "InferencePool",
+    "name": "model-pool",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-6c49c49cfd-7b9cp",
+    "namespace": "app",
+    "tail": 120
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

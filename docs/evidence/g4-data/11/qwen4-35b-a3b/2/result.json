@@ -1,0 +1,208 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "none",
+  "mechanism": "No fault found in namespace `app`. The only Warning-level event observed (model-server readiness probe \"connection refused\" at 23:09:53) is a normal startup race: the kubelet probed port 8000 in the same second the container started, before the python http.server listener bound. The pod went Ready at 23:09:54 and has stayed Ready/Running with 0 restarts and no OOMKilled/lastState since. The router is actively reaching the upstream through the model-server Service (ClusterIP 10.96.71.178:8000) and logging \"ok\" responses at 2\u201313 ms with no \"upstream error\" lines, so DNS, Service endpoints, and the ConfigMap-provided config are all consistent end-to-end.",
+  "evidence": [
+   "Pods app/model-server-84f787cc65-7x9wn 1/1 Running, RESTARTS 0, age 38m, node diag-control-plane; app/router-774b457949-6wlpm 1/1 Running, RESTARTS 0, age 38m",
+   "Deployment model-server: readyReplicas 1/1, availableReplicas 1, observedGeneration 1, conditions MinimumReplicasAvailable + NewReplicasAvailable True; Deployment router: same (1/1 available)",
+   "Model-server pod conditions all True (PodScheduled, Initialized, ContainersReady, Ready at 2026-12-24T23:09:54Z); containerStatus state.running startedAt 23:09:53, lastState {}, restartCount 0, qosClass Burstable",
+   "Only Warning event in app: 'Readiness probe failed: Get http://10.244.0.16:8000/: connection refused' at 23:09:53 \u2014 single occurrence at container start, never repeated",
+   "Model-server log: 'model-server ready on :8000 max_model_len=4096' \u2014 matches ConfigMap ARGS '--port=8000 --max-model-len=4096'",
+   "Router log tail (requests 760 \u2192 1750, ~1 req/s): all 'router: request N ok 2\u201313 ms', zero 'upstream error' lines",
+   "Service app/model-server: ClusterIP 10.96.71.178, port 8000 \u2192 targetPort 8000, selector app=model-server (matches pod label)",
+   "Router env UPSTREAM=http://model-server.app.svc.cluster.local:8000/ and both pods mount ConfigMap model-server-config at /cfg",
+   "No NetworkPolicy objects in namespace app (empty list)",
+   "Cluster-wide Warning events are confined to control-plane bootstrap (coredns FailedScheduling/NodeNotReady, agentgateway startup probe 500, mcp probe) at 23:08:05\u201323:08:54, i.e. before the app namespace was created at 23:09:50; namespace `model` contains no pods (only kube-root-ca.crt)"
+  ],
+  "fix": "No change needed \u2014 the application in namespace `app` is healthy. If the reporter is seeing failures, the cause is outside the observable Kubernetes objects here; suggest they capture the exact error and time, and check the client-side caller (and whether a workload in another namespace, e.g. the empty `model` namespace, is what they expect to be serving traffic). Optionally raise the model-server readiness probe `initialDelaySeconds` (currently 0) to avoid the cosmetic startup Connection-refused warning."
+ },
+ "steps": 11,
+ "input_tokens": 112649,
+ "output_tokens": 2965,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 100
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-84f787cc65-7x9wn",
+    "namespace": "app",
+    "tail": 100
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-6wlpm",
+    "namespace": "app",
+    "tail": 100
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "router",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-server-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "namespaces_list",
+   "input": {},
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "limit": 100,
+    "fieldSelector": "type=Warning"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_list",
+   "input": {
+    "limit": 200
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "model"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "model"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-84f787cc65-7x9wn",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "router-774b457949-6wlpm",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

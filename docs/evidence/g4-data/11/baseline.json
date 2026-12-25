@@ -1,0 +1,14 @@
+{
+ "diagnosis": {
+  "rule": "R6",
+  "component": "none",
+  "mechanism": "no rule matched: the cluster looks healthy"
+ },
+ "findings": [
+  {
+   "rule": "R6",
+   "component": "none",
+   "mechanism": "no rule matched: the cluster looks healthy"
+  }
+ ]
+}

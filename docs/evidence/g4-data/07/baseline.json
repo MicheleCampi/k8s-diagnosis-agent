@@ -1,0 +1,19 @@
+{
+ "diagnosis": {
+  "rule": "R9",
+  "component": "InferencePool app/model-pool",
+  "mechanism": "no pod matches the selector {'app': 'model-server-v2'}"
+ },
+ "findings": [
+  {
+   "rule": "R9",
+   "component": "InferencePool app/model-pool",
+   "mechanism": "no pod matches the selector {'app': 'model-server-v2'}"
+  },
+  {
+   "rule": "R5",
+   "component": "app/client-6694fb8474-qfsn9",
+   "mechanism": "57 upstream errors in the last 60 s of logs, cause not found by rules"
+  }
+ ]
+}

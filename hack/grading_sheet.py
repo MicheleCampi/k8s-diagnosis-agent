@@ -15,7 +15,7 @@ import sys
 
 import yaml
 
-FIELDS = ("component", "mechanism", "evidence", "fix")
+FIELDS = ("healthy", "component", "mechanism", "evidence", "fix")
 
 
 def answers(root):
@@ -48,7 +48,7 @@ def build(root, key, rng):
             lines += [f"### Answer {n}", ""]
             for f in FIELDS:
                 v = d.get(f)
-                if v:
+                if v not in (None, "", []):
                     lines.append(f"- {f}: {'; '.join(v) if isinstance(v, list) else v}")
             lines += ["", "Score: ", ""]
     return "\n".join(lines), hidden

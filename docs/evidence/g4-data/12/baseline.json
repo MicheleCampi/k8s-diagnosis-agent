@@ -1,0 +1,14 @@
+{
+ "diagnosis": {
+  "rule": "R1",
+  "component": "app/model-server-7f8959db6-mt6nr container server",
+  "mechanism": "OOMKilled, memory limit 256Mi, restarts 3"
+ },
+ "findings": [
+  {
+   "rule": "R1",
+   "component": "app/model-server-7f8959db6-mt6nr container server",
+   "mechanism": "OOMKilled, memory limit 256Mi, restarts 3"
+  }
+ ]
+}

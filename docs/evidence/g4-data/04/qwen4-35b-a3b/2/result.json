@@ -1,0 +1,176 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "Deployment apps/v1 app/model-server (scaled to replicas=2; second pod model-server-5894d9c646-s8skh Pending)",
+  "mechanism": "The model-server pod template was changed (generation 3) to request a DRA device through a ResourceClaim named \"gpu\" backed by ResourceClaimTemplate \"one-gpu\", which asks for exactly 1 device of deviceClass gpu.example.com (allocationMode ExactCount). The cluster has a single node (diag-control-plane) with a single GPU device, which is already allocated to the first model-server pod. When the Deployment was scaled from 1 to 2 replicas, the extra replica also requires one GPU device, so the DRA admission/scheduling step cannot find a second free device: the second pod is stuck Pending forever (\"0/1 nodes are available: 1 cannot allocate all claims\"). Deployment status is Available=False with reason MinimumReplicasUnavailable (1 of 2 ready). Capacity is exhausted, not a bug in the workload, so preemption cannot help.",
+  "evidence": [
+   "pods_list_in_namespace app: model-server-5894d9c646-mtklb 1/1 Running, model-server-5894d9c646-s8skh 0/1 Pending, router-774b457949-qnjvf 1/1 Running",
+   "events (app): Pod model-server-5894d9c646-s8skh Warning FailedScheduling: '0/1 nodes are available: 1 cannot allocate all claims. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.'",
+   "events (app): Deployment model-server ScalingReplicaSet 'Scaled up replica set model-server-5894d9c646 from 0 to 1' then 'from 1 to 2' at 23:11:05-23:11:07",
+   "Deployment model-server status: replicas 2, readyReplicas 1, unavailableReplicas 1, condition Available=False reason MinimumReplicasUnavailable",
+   "Deployment model-server spec: replicas 2, container resources.claims [gpu], pod template resourceClaims: name gpu, resourceClaimTemplateName one-gpu (last-applied-configuration had replicas 1 and no gpu claim)",
+   "Pod model-server-5894d9c646-s8skh status: resourceClaimStatuses gpu -> model-server-5894d9c646-s8skh-gpu-g28hn (no allocation), phase Pending",
+   "ResourceClaim list: model-server-5894d9c646-mtklb-gpu-7tv4w state 'allocated,reserved'; model-server-5894d9c646-s8skh-gpu-g28hn state 'pending'",
+   "ResourceClaimTemplate one-gpu: devices.requests[0].exactly {count: 1, deviceClassName: gpu.example.com, allocationMode: ExactCount} \u2014 each replica demands its own single device",
+   "Node diag-control-plane is the only node in the cluster and reports Ready=True with normal CPU/memory/disk pressure",
+   "Allocating pod's DRA health: 'Device gpu-0 operating normally, temperature: 48\u00b0C' (resourceID k8s.gpu.example.com/gpu=common) \u2014 the one GPU is healthy and in use, not broken",
+   "model-server pod log: 'model-server ready on :8000 max_model_len=4096'; router log shows thousands of 'request N ok 3-22 ms' lines \u2014 the running replica and Service/DNS path are healthy (earlier readiness 'connection refused' events were transient startup probes)"
+  ],
+  "fix": "Either restore the Deployment to replicas: 1 (the cluster has only one GPU device, which is the capacity actually available), or add GPU capacity (a second node/node with a gpu.example.com device, or more devices in the driver config) before running 2 replicas. If the intent was only high availability without GPU, drop the \"gpu\" resourceClaim/claim-template from the pod template so the extra replica does not demand a device. Do not delete the pending pod \u2014 it will just be recreated Pending again until the GPU count matches the replica count."
+ },
+ "steps": 9,
+ "input_tokens": 105025,
+ "output_tokens": 2188,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 100
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-5894d9c646-mtklb",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-5894d9c646-mtklb",
+    "namespace": "app",
+    "tail": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-server-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "router",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-qnjvf",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Node",
+    "name": "diag-control-plane"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-5894d9c646-s8skh",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "resource.k8s.io/v1",
+    "kind": "ResourceClaimTemplate"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "resource.k8s.io/v1",
+    "kind": "ResourceClaim"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "resource.k8s.io/v1",
+    "kind": "ResourceClaimTemplate",
+    "name": "one-gpu",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

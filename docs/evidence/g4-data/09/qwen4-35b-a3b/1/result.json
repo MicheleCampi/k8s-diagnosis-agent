@@ -1,0 +1,100 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "ConfigMap model-server-config (namespace app), surfaced via Deployment app/model-server pod model-server-57df9fb4d4-tl6jf",
+  "mechanism": "The ConfigMap's ARGS key was changed to add `--reserve-mb=300`. The server script mounted from the ConfigMap allocates a 300 MiB bytearray for this flag at startup (a stand-in for \"model weights\"), but the model-server container has a memory limit of 256Mi. The allocation plus interpreter overhead exceeds the cgroup limit, so the container is OOMKilled (exit code 137) before it prints its ready line or starts serving \u2014 leaving zero logs. The kubelet keeps restarting it (CrashLoopBackOff, 6+ restarts), so the new revision never becomes ready; the readiness probe fails with connection refused. The service currently has no healthy new pod, only the old revision's pod serving traffic.",
+  "evidence": [
+   "Pod app/model-server-57df9fb4d4-tl6jf: container 'server' lastState.terminated reason=OOMKilled, exitCode=137, restartCount=6, state waiting CrashLoopBackOff",
+   "ConfigMap app/model-server-config data.ARGS = '--port=8000 --max-model-len=4096 --reserve-mb=300'; last-applied-configuration shows ARGS originally had no --reserve-mb (so the flag value was changed after creation)",
+   "server.py in the same ConfigMap: `hold = bytearray(a.reserve_mb * 1024 * 1024)` allocates reserve-mb MiB at startup and only logs after that allocation completes",
+   "Deployment app/model-server pod spec: containers[server].resources.limits.memory = 256Mi (less than the 300Mi reserve requested)",
+   "Events: 'Readiness probe failed: ... connect: connection refused' and 'Back-off restarting failed container server'",
+   "The other revision pod model-server-84f787cc65-srl65 (old revision, created before the ConfigMap change) is 1/1 Running \u2014 deployment status shows unavailableReplicas: 1, updatedReplicas: 1, so the rollout is stuck on the bad config"
+  ],
+  "fix": "Either raise the memory limit on the model-server container in Deployment app/model-server to comfortably exceed the reserve (e.g. limits.memory: 512Mi or higher, with requests raised accordingly), or reduce the ConfigMap's ARGS `--reserve-mb` to a value that fits in 256Mi (e.g. <=150). Apply whichever matches the intended memory footprint, then the new ReplicaSet's pod should start and pass its readiness probe, completing the rollout."
+ },
+ "steps": 6,
+ "input_tokens": 43149,
+ "output_tokens": 1399,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-57df9fb4d4-tl6jf",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-57df9fb4d4-tl6jf",
+    "namespace": "app",
+    "previous": true
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-server-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-57df9fb4d4-tl6jf",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}
