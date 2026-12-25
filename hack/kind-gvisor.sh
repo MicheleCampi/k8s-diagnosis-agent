@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Create a kind cluster whose node can run pods under gVisor (RuntimeClass "gvisor", handler "runsc").
-# Usage: hack/kind-gvisor.sh [cluster-name]
+# Usage: [EVENT_TTL=6h] hack/kind-gvisor.sh [cluster-name]
+# EVENT_TTL: how long the API server keeps events (default 1h). A model on the CPU takes hours for
+#   a case, and the last run of a case must find the same evidence as the first.
 set -euo pipefail
 
 CLUSTER="${1:-diag}"
@@ -10,7 +12,9 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "== kind cluster ${CLUSTER}"
-kind create cluster --name "$CLUSTER" ${KIND_NODE_IMAGE:+--image "$KIND_NODE_IMAGE"} --wait 120s
+CONFIG="{kind: Cluster, apiVersion: kind.x-k8s.io/v1alpha4, kubeadmConfigPatches: [
+  \"{kind: ClusterConfiguration, apiServer: {extraArgs: [{name: event-ttl, value: ${EVENT_TTL:-1h}}]}}\"]}"
+kind create cluster --name "$CLUSTER" ${KIND_NODE_IMAGE:+--image "$KIND_NODE_IMAGE"} --wait 120s --config - <<< "$CONFIG"
 
 echo "== download gVisor ${GVISOR_RELEASE}, checksum verified"
 # Since late 2026 gVisor ships one tarball per release (runsc, shim, gvisor-bin/ helpers).

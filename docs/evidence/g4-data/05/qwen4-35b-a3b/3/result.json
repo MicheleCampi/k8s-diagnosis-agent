@@ -1,0 +1,72 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "Deployment app/model-server",
+  "mechanism": "The model-server Deployment was updated (generation 2, revision 2) so that the \"server\" container image is now \"mirror.gcr.io/library/python:3.13-slim\" instead of the previously signed \"python:3.13-slim\". The old ReplicaSet (model-server-84f787cc65) was scaled to 0, and the new ReplicaSet model-server-564546998c can never create a pod: the Kyverno admission webhook \"ivpol.validate.kyverno.svc-fail-finegrained-verify-model-server-image\" (policy verify-model-server-image) rejects the image because it has no cosign signature from the \"release\" attestor (no signatures found on the mirror.gcr.io reference). With strategy Recreate and 0 available pods, the Service app/model-server has no endpoints, so the router pod's requests to it fail with \"Connection refused\". The fault is therefore the Deployment's image reference change to an unsigned, non-release image (not the webhook, the router, or the node).",
+  "evidence": [
+   "events (ns app): Warning FailedCreate on ReplicaSet model-server-564546998c \u2014 'admission webhook \"ivpol.validate.kyverno.svc-fail-finegrained-verify-model-server-image\" denied the request: Policy verify-model-server-image failed: the model server image has no signature from the release workflow; ... image \"mirror.gcr.io/library/python:3.13-slim\", attestor \"release\": failed to verify cosign signatures: no signatures found'",
+   "Deployment app/model-server status: ReplicaFailure=True (same webhook denial message), Progressing=False with 'ReplicaSet model-server-564546998c has timed out progressing', Available=False 'Deployment does not have minimum availability', unavailableReplicas=1, terminatingReplicas=0",
+   "Deployment app/model-server spec.template.spec.containers[0].image = 'mirror.gcr.io/library/python:3.13-slim', while kubectl.kubernetes.io/last-applied-configuration still records image 'python:3.13-slim' (the signed, working reference)",
+   "events: 'Scaled down replica set model-server-84f787cc65 from 1 to 0' at 23:11:48 then 'Scaled up replica set model-server-564546998c from 0 to 1' at 23:12:18 \u2014 the earlier revision ran fine (image python:3.13-slim pulled and started successfully)",
+   "Only pod running in ns app is router-774b457949-x6c8c (1/1 Running); no model-server pod exists, so Service app/model-server (ClusterIP 10.96.242.25, port 8000) has no backends",
+   "router pod logs: thousands of 'router: request N upstream error: URLError: <urlopen error [Errno 111] Connection refused>'"
+  ],
+  "fix": "Revert the model-server Deployment image to a signed release image, i.e. set spec.template.spec.containers[0].image back to \"python:3.13-slim\" (the reference in kubectl.kubernetes.io/last-applied-configuration) via kubectl apply/rollout undo to revision 1. Alternatively, if the mirror reference is intentional, have that image signed/cosign-attested by the release workflow (or add an exception to the Kyverno verify-model-server-image policy) so the webhook stops rejecting it. Do not fix this by disabling or bypassing the admission policy."
+ },
+ "steps": 4,
+ "input_tokens": 23692,
+ "output_tokens": 1473,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-x6c8c",
+    "namespace": "app",
+    "tail": 40
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

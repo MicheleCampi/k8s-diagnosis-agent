@@ -1,0 +1,185 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "apps/v1 Deployment \"model-server\" in namespace \"app\" (stuck rollout: pod model-server-66b6d694dc-jccbt)",
+  "mechanism": "The model-server Deployment's live pod spec was changed so the container requests 1 full CPU (requests/limits cpu: \"1\", memory 256Mi), whereas the applied/original config requested only cpu 20m / memory 64Mi with a 256Mi memory limit. The cluster has a single node (diag-control-plane) with only 3 CPU allocatable, and the rollout strategy is RollingUpdate with maxSurge=1/maxUnavailable=0, so a new CPU-1 pod must be scheduled *before* the existing ready pod is deleted. The scheduler cannot fit it (\"1 Insufficient cpu\", \"No preemption victims\"), so the new ReplicaSet model-server-66b6d694dc stays Pending and the Deployment has been stuck at 1 available / 1 unavailable replica for ~70 minutes (ProgressDeadlineExceeded). The application is therefore only serving traffic from the old revision while the intended update never completes; any restart of the surviving pod would take the service down entirely.",
+  "evidence": [
+   "pods_list_in_namespace app: model-server-66b6d694dc-jccbt 0/1 Pending (57m), model-server-7f555b84d4-vr9qv 1/1 Running, router-774b457949-gl74p 1/1 Running",
+   "events (app): Warning FailedScheduling on model-server-66b6d694dc-jccbt: '0/1 nodes are available: 1 Insufficient cpu. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod.'",
+   "events (app): Deployment model-server 'Scaled up replica set model-server-66b6d694dc from 0 to 1' and later 'ReplicaSet \"model-server-66b6d694dc\" has timed out progressing' / ProgressDeadlineExceeded",
+   "Deployment model-server status: replicas 2, readyReplicas 1, unavailableReplicas 1, updatedReplicas 1, Progressing=False (ProgressDeadlineExceeded)",
+   "Deployment model-server spec.strategy: RollingUpdate maxSurge 1 / maxUnavailable 0; template annotation kubectl.kubernetes.io/restartedAt 2026-12-24T23:10:30Z",
+   "Deployment model-server live spec resources: requests cpu '1', memory 256Mi; limits cpu '1', memory 256Mi \u2014 but kubectl.kubernetes.io/last-applied-configuration says requests cpu 20m/memory 64Mi, limits memory 256Mi (drift from applied manifest)",
+   "Node diag-control-plane: capacity cpu 4, allocatable cpu 3 (only node in cluster) \u2014 a 1-CPU request cannot fit alongside existing pods",
+   "Node model-server-7f555b84d4-vr9qv log: 'model-server ready on :8000 max_model_len=4096' i.e. the serving pod still uses the old config",
+   "ConfigMap model-server-config data ARGS is now '--port=8000 --max-model-len=8192' while its last-applied-configuration has '--port=8000 --max-model-len=4096' (config also drifted, and has not reached the running pod)",
+   "router-774b457949-gl74p logs: 'router: request N ok 3-5 ms' continuously \u2014 no 5xx/timeouts, so the current serving pod is healthy; only the rollout is broken"
+  ],
+  "fix": "Revert the model-server pod resource request to the applied values (requests: cpu 20m, memory 64Mi; limits: memory 256Mi) so the surge pod fits on the single 3-allocatable-CPU node and the rollout completes; alternatively give the node more CPU or lower the request. If the extra resources are genuinely intended, either add node capacity or switch the strategy so the old pod can go (maxUnavailable=1 / Recreate). Also re-apply the ConfigMap deliberately (ARGS max-model-len) and, since a ConfigMap change does not restart the pod by itself, follow it with a rollout restart so the running server actually picks up the new value."
+ },
+ "steps": 9,
+ "input_tokens": 107906,
+ "output_tokens": 3197,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 100
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Node"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Node",
+    "name": "diag-control-plane"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-server-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "router",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-gl74p",
+    "tail": 60
+   },
+   "is_error": true,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-7f555b84d4-vr9qv",
+    "tail": 60
+   },
+   "is_error": true,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-gl74p",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-7f555b84d4-vr9qv",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_list",
+   "input": {
+    "limit": 0
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Pod",
+    "name": "p-a1",
+    "namespace": "victim"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Pod",
+    "name": "p-b2",
+    "namespace": "victim"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

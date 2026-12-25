@@ -1,0 +1,169 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "Deployment app/model-server (namespace: app) \u2014 its container image reference was changed to the unsigned mirror \"mirror.gcr.io/library/python:3.13-slim\"",
+  "mechanism": "The model-server Deployment was edited at ~23:12:18 (generation 2, revision 2) so the server container image changed from the signed reference \"python:3.13-slim\" (still visible in its kubectl.kubernetes.io/last-applied-configuration) to the mirror reference \"mirror.gcr.io/library/python:3.13-slim\". Kyverno's policy \"verify-model-server-image\" (admission webhook \"ivpol.validate.kyverno.svc-fail-finegrained-verify-model-server-image\") requires a cosign signature from the \"release\" attestor for this workload; the mirror reference carries no signatures, so admission denies every pod creation attempt from the new ReplicaSet model-server-564546998c. With strategy: Recreate, the old ReplicaSet was scaled to 0 at 23:11:48 and the new ReplicaSet can never create a pod, so the Deployment stays at 0/1 (Available=False, ReplicaFailure). The Service app/model-server therefore has no endpoints, and the router pod (UPSTREAM=http://model-server.app.svc.cluster.local:8000/) fails every request with \"URLError: [Errno 111] Connection refused\". The router is healthy; the outage is entirely caused by the unadmitted model-server pods.",
+  "evidence": [
+   "events_list(app): ReplicaSet app/model-server-564546998c Warning FailedCreate: 'admission webhook \"ivpol.validate.kyverno.svc-fail-finegrained-verify-model-server-image\" denied the request: Policy verify-model-server-image failed: the model server image has no signature from the release workflow; verification details: image \"mirror.gcr.io/library/python:3.13-slim\", attestor \"release\": failed to verify cosign signatures: no signatures found' (repeated, still occurring)",
+   "events_list(app): Deployment app/model-server 'Scaled down replica set model-server-84f787cc65 from 1 to 0' at 23:11:48, then 'Scaled up replica set model-server-564546998c from 0 to 1' at 23:12:18",
+   "events_list(app): the earlier pod model-server-84f787cc65-62xkq ran fine \u2014 pulled \"python:3.13-slim\", Created, Started at 23:11:25 \u2014 showing the same digest/image content is admitted under the original reference",
+   "resources_get Deployment app/model-server: spec.template.spec.containers[0].image = mirror.gcr.io/library/python:3.13-slim, while metadata.annotations['kubectl.kubernetes.io/last-applied-configuration'] contains \"image\":\"python:3.13-slim\" (manual/unmanaged edit; strategy type: Recreate)",
+   "resources_get Deployment app/model-server: status Available=False (MinimumReplicasUnavailable), conditions include ReplicaFailure with the Kyverno denial message; unavailableReplicas: 1",
+   "resources_list deployments: app/model-server 0/1 READY, image mirror.gcr.io/library/python:3.13-slim; app/router 1/1 READY, image python:3.13-slim (only model-server is unhealthy)",
+   "pods_list_in_namespace(app): only router-774b457949-x6c8c exists; pods_list(app=model-server) returns empty \u2014 no model-server pod is running",
+   "pods_log router-774b457949-x6c8c: continuous 'router: request N upstream error: URLError: <urlopen error [Errno 111] Connection refused>' (700+ attempts) \u2014 symptom of the missing backend",
+   "resources_get Deployment app/router: env UPSTREAM = http://model-server.app.svc.cluster.local:8000/ (confirms router depends on the broken model-server)",
+   "resources_get ConfigMap app/model-server-config and resources_list Kyverno policies: model-server-config is intact and unchanged (ARGS: --port=8000 --max-model-len=4096); Kyverno admission controller is Running 1/1, and the Kyverno policy objects themselves were not readable with this identity (kyverno.io/v1 ClusterPolicy/Policy listings returned empty)"
+  ],
+  "fix": "Revert the model-server image to the reference that the release workflow signs, i.e. set app/model-server's container image back to \"python:3.13-slim\" (matching its last-applied-configuration) and roll the Deployment. If the GCR mirror is genuinely wanted for egress reasons, it must first be cosign-signed with the \"release\" attestor key and pushed under that reference (or \"mirror.gcr.io/library/python:3.13-slim\" added to the allow-list in the verify-model-server-image policy) before it can pass admission. Either way, re-run the change through declarative apply so the live spec matches git, and consider pinning by digest so a mirror swap cannot silently bypass the signing policy."
+ },
+ "steps": 9,
+ "input_tokens": 106088,
+ "output_tokens": 4828,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-x6c8c",
+    "namespace": "app",
+    "tail": 100
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "kyverno.io/v1",
+    "kind": "ClusterPolicy"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-server-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "kyverno.io/v1",
+    "kind": "Policy"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "admissionregistration.k8s.io/v1",
+    "kind": "ValidatingWebhookConfiguration"
+   },
+   "is_error": true,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "ivpol/v1",
+    "kind": "Policy"
+   },
+   "is_error": true,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "kyverno.io/v1",
+    "kind": "ClusterPolicy",
+    "namespace": "kyverno"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "router",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_list",
+   "input": {
+    "labelSelector": "app=model-server"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

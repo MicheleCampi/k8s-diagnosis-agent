@@ -1,0 +1,14 @@
+{
+ "diagnosis": {
+  "rule": "R5",
+  "component": "app/client-7c7c54d6b5-rn9kq",
+  "mechanism": "24 upstream errors in the last 60 s of logs, cause not found by rules"
+ },
+ "findings": [
+  {
+   "rule": "R5",
+   "component": "app/client-7c7c54d6b5-rn9kq",
+   "mechanism": "24 upstream errors in the last 60 s of logs, cause not found by rules"
+  }
+ ]
+}

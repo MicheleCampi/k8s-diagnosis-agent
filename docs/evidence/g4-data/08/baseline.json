@@ -1,0 +1,14 @@
+{
+ "diagnosis": {
+  "rule": "R5",
+  "component": "NetworkPolicy app/model-server-ingress",
+  "mechanism": "allows ingress on [9000], Service model-server targets [8000]; clients log upstream errors"
+ },
+ "findings": [
+  {
+   "rule": "R5",
+   "component": "NetworkPolicy app/model-server-ingress",
+   "mechanism": "allows ingress on [9000], Service model-server targets [8000]; clients log upstream errors"
+  }
+ ]
+}

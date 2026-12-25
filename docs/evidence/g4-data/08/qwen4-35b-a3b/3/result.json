@@ -1,0 +1,165 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "NetworkPolicy app/model-server-ingress (namespace app)",
+  "mechanism": "The NetworkPolicy `model-server-ingress` selects the model-server pods (podSelector app=model-server) and declares policyTypes: Ingress. Once a pod is selected by any Ingress policy, all ingress that does not match an allow rule is dropped (default deny for that pod). The only allow rule permits traffic from pods with app=router, but restricts it to port 9000/TCP. The model-server actually serves on port 8000 \u2014 that is the containerPort in the Deployment, the readinessProbe port, the Service's port/target, and the port in the router's UPSTREAM env var (http://model-server.app.svc.cluster.local:8000/). So the router's requests to model-server:8000 match no allow rule and are silently dropped: TCP SYN gets no reply, the connection hangs, and the router's 3-second urlopen timeout expires on every request. Nothing is broken in the application itself \u2014 the server is up and healthy and serving correctly; only the firewall port in the policy is wrong.",
+  "evidence": [
+   "router pod logs (router-774b457949-lrtfz): every request since startup fails with 'router: request N upstream error: URLError: <urlopen error timed out>' \u2014 743+ consecutive timeouts, never a single 'ok' line. Timeouts (not connection refused) mean packets are being dropped, not actively rejected.",
+   "router pod spec: env UPSTREAM = http://model-server.app.svc.cluster.local:8000/ \u2014 the router targets port 8000.",
+   "model-server pod logs: only 'model-server ready on :8000 max_model_len=4096'; the model-server is up and listening on port 8000.",
+   "model-server Deployment (app/model-server): containerPort 8000, readinessProbe httpGet port 8000, args from ConfigMap model-server-config ARGS='--port=8000 --max-model-len=4096'. Pod is 1/1 Running, 0 restarts, not OOMKilled.",
+   "Service app/model-server: ClusterIP 10.96.15.131, port 8000/TCP, selector app=model-server. Endpoints app/model-server: 10.244.0.16:8000 \u2014 service routing and pod endpoint are correct.",
+   "NetworkPolicy app/model-server-ingress: spec.ingress = [{from: [podSelector matchLabels app=router], ports: [{port: 9000, protocol: TCP}]}], podSelector matchLabels app=model-server, policyTypes [Ingress]. The allowed port is 9000, not the serving port 8000.",
+   "Timeline: pods started 23:11:01, NetworkPolicy created 23:11:02 \u2014 the breakage was introduced by applying this policy, and no pod restart was needed because the policy affects live traffic.",
+   "Cluster-wide NetworkPolicy list shows only app/model-server-ingress (relevant to app) and agent/egress-gateway-only, which is namespace-scoped to the agent namespace and cannot affect the app pods."
+  ],
+  "fix": "Change the allowed ingress port in NetworkPolicy app/model-server-ingress from 9000 to 8000 (the port the model-server actually serves and the router connects to). Example: kubectl -n app patch networkpolicy model-server-ingress --type=json -p='[{\"op\":\"replace\",\"path\":\"/spec/ingress/0/ports/0/port\",\"value\":8000}]' (or re-apply a manifest with ports: [{port: 8000, protocol: TCP}]). Alternatively add 8000 as a second allowed port if 9000 is intentionally kept for another consumer. No change is needed to the Deployment, Service, ConfigMap, or router; the router will start succeeding on the next request after the policy is fixed."
+ },
+ "steps": 8,
+ "input_tokens": 75189,
+ "output_tokens": 3400,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-84f787cc65-rpv4k",
+    "namespace": "app",
+    "tail": 100
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-lrtfz",
+    "namespace": "app",
+    "tail": 100
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "router-774b457949-lrtfz",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-server-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Endpoints",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy",
+    "name": "model-server-ingress",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "networking.k8s.io/v1",
+    "kind": "NetworkPolicy",
+    "name": "egress-gateway-only",
+    "namespace": "agent"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

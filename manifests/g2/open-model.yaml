@@ -1,0 +1,19 @@
+# The way from the gateway to an open model that runs next to the cluster, not in it.
+# hack/open-model.sh starts llama.cpp on the network of the kind node and fills in its address.
+apiVersion: v1
+kind: Service
+metadata:
+  name: open-model
+  namespace: model
+spec:
+  ports: [{port: 8099, targetPort: 8099}]
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: open-model
+  namespace: model
+  labels: {kubernetes.io/service-name: open-model}
+addressType: IPv4
+ports: [{port: 8099}]
+endpoints: [{addresses: ["__ADDRESS__"]}]

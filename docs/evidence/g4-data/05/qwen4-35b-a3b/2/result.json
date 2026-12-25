@@ -1,0 +1,93 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "apps/v1 Deployment \"model-server\" in namespace \"app\" (pod template image; ReplicaSet model-server-564546998c is the object blocked by admission)",
+  "mechanism": "The model-server Deployment's container image was changed from `python:3.13-slim` to `mirror.gcr.io/library/python:3.13-slim` (generation 1 \u2192 2, revision 2). The mirror registry has no cosign signatures, and the Kyverno admission webhook policy `verify-model-server-image` (webhook \"ivpol.validate.kyverno.svc-fail-finegrained-verify-model-server-image\", attestor \"release\") therefore denies every pod creation request for that image. Because the Deployment uses the `Recreate` strategy, the previously running pod (`model-server-84f787cc65-62xkq`) was deleted at 23:11:48 as part of the rollout and never replaced: the new ReplicaSet `model-server-564546998c` can only produce `Error creating: admission webhook ... denied` events, never a scheduled pod. Result: model-server stays 0/1 available (MinimumReplicasUnavailable \u2192 ProgressDeadlineExceeded at 23:22:19), so no pod ever listens on port 8000 of the `model-server` Service. The router, which proxies to `http://model-server.app.svc.cluster.local:8000/`, is healthy but its backend is gone, so every request returns \"URLError: [Errno 111] Connection refused\". The reported application failure is the router's connection-refused errors; the fault is the Deployment image change being rejected by the signature policy.",
+  "evidence": [
+   "events_list(ns=app): Warning FailedCreate on ReplicaSet model-server-564546998c (2026-12-24 23:34:55): 'admission webhook \"ivpol.validate.kyverno.svc-fail-finegrained-verify-model-server-image\" denied the request: Policy verify-model-server-image failed ... image \"mirror.gcr.io/library/python:3.13-slim\", attestor \"release\": failed to verify cosign signatures: no signatures found'",
+   "pods_list_in_namespace(app): only one pod exists, router-774b457949-x6c8c 1/1 Running 0 restarts; no model-server pod at all (0 scheduled/created).",
+   "resources_list(app, Deployment): model-server 0/1 READY, 0 UP-TO-DATE, 0 AVAILABLE, image 'mirror.gcr.io/library/python:3.13-slim'; router 1/1 with image 'python:3.13-slim'.",
+   "Deployment model-server spec.template.spec.containers[0].image = 'mirror.gcr.io/library/python:3.13-slim', while kubectl.kubernetes.io/last-applied-configuration still records 'image: python:3.13-slim' \u2014 the mirror reference was applied out-of-band, not via the original manifest.",
+   "Deployment model-server status: conditions Available=False (MinimumReplicasUnavailable), ReplicaFailure=True with the same Kyverno denial message, Progressing=False 'ReplicaSet \"model-server-564546998c\" has timed out progressing.' (ProgressDeadlineExceeded, 23:22:19); unavailableReplicas=1.",
+   "Deployment model-server spec.strategy.type = Recreate, and events show the old pod model-server-84f787cc65-62xkq successfully pulled 'python:3.13-slim' and started at 23:11:25, then was Killed at 23:11:48 while the Deployment scaled to 0 \u2014 so the working pod was destroyed before the new, policy-compliant image could run.",
+   "Deployment router env UPSTREAM = http://model-server.app.svc.cluster.local:8000/ and its logs show thousands of repeated 'upstream error: URLError: <urlopen error [Errno 111] Connection refused>' (requests 2067\u20132126 in the last 60 lines).",
+   "kyverno.io/v1 ClusterPolicy list returned empty (policy is likely namespace-scoped or in a different resource kind), so the denial text from the webhook/ReplicaSet event is the authoritative policy evidence."
+  ],
+  "fix": "Make the model-server image satisfy the signature policy. Pick one: (1) Preferred \u2014 revert the Deployment pod template to the signed, working image: `kubectl -n app patch deployment model-server --type=merge -p '{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"server\",\"image\":\"python:3.13-slim\"}]}}}}'` (or re-apply the original manifest in last-applied-configuration). (2) If the move to a mirror is intended, publish the image with a cosign signature bound to the expected identity/attestor: run `cosign sign --registry mirror.gcr.io/library/python:3.13-slim` (with the release-workflow key/identity the policy checks) so the 'release' attestor finds a signature; verify with `cosign verify`. Do not add mirror.gcr.io to the policy as an exempted registry unless the security team approves it, since that weakens supply-chain verification. (3) If a signed internal mirror tag exists, point the Deployment at that tag instead. After the fix, confirm `kubectl -n app rollout status deployment/model-server` completes and a model-server pod becomes 1/1, then check the router logs stop emitting \"Connection refused\". Note: the Recreate strategy means service was fully down during the failed rollout, so this is an active outage \u2014 fix promptly. Longer term, validate/sign images before changing the Deployment image (or set the Recreate strategy alongside a pinned signed digest) so a policy rejection can't take the backend offline."
+ },
+ "steps": 5,
+ "input_tokens": 35611,
+ "output_tokens": 2877,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-x6c8c",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "router",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "kyverno.io/v1",
+    "kind": "ClusterPolicy"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

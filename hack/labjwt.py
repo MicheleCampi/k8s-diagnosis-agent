@@ -2,11 +2,12 @@
 """Lab JWT issuer "diag-lab": an RSA key, its JWKS, and short-lived tokens.
 
   labjwt.py init DIR          write DIR/key.pem and DIR/jwks.json
-  labjwt.py token DIR SUB     print an RS256 token for subject SUB (2 h)
+  labjwt.py token DIR SUB     print an RS256 token for subject SUB, valid $TOKEN_TTL_S seconds (default 2 h)
 
 Needs PyJWT with the crypto extra (pip install "pyjwt[crypto]").
 """
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -32,7 +33,7 @@ def init(d: Path) -> None:
 
 def token(d: Path, sub: str) -> str:
     now = int(time.time())
-    claims = {"iss": ISSUER, "sub": sub, "iat": now, "exp": now + 7200}
+    claims = {"iss": ISSUER, "sub": sub, "iat": now, "exp": now + int(os.environ.get("TOKEN_TTL_S", "7200"))}
     return jwt.encode(claims, (d / "key.pem").read_bytes(), algorithm="RS256", headers={"kid": KID})
 
 

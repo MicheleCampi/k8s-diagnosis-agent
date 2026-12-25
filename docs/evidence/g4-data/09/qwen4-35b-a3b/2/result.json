@@ -1,0 +1,145 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "ConfigMap app/model-server-config (key ARGS), consumed by Deployment app/model-server",
+  "mechanism": "The `ARGS` value in ConfigMap `model-server-config` was changed to add `--reserve-mb=300`. The model-server container starts `python3 -u /cfg/server.py`, which parses `ARGS` and does `hold = bytearray(a.reserve_mb * 1024 * 1024)` (a 300 MiB model-weights stand-in) before it opens its listening socket and prints \"model-server ready\". That 300 MiB reservation exceeds the container's memory limit of 256Mi set in the Deployment pod template, so the kernel OOM-kills the process during startup (exit code 137, reason OOMKilled). kubelet then restarts it, the allocation fails identically on every attempt, and the container is stuck in CrashLoopBackOff with back-off 5m0s. Because the crash happens before the HTTP server binds, the readiness probe on :8000 also fails (connection refused), and the Deployment is stuck at ProgressDeadlineExceeded with 1 unavailable replica (ReplicaSet model-server-57df9fb4d4). The existing healthy pod (model-server-84f787cc65-srl65) is only still alive because it was started before the ConfigMap edit and had already allocated its (smaller, no-reserve) footprint; the moment it is restarted it will hit the same OOM. The router (app/router) currently reports all upstream requests succeeding because the model-server Service still has one ready endpoint, so the outage is partial/latent rather than total \u2014 but any rollout or restart of that pod will break service.",
+  "evidence": [
+   "Pod app/model-server-57df9fb4d4-tl6jf: STATUS CrashLoopBackOff, 6-7 restarts; containerStatuses.lastState.terminated = exitCode 137, reason OOMKilled, finishedAt 23:21:58Z; state.waiting message 'back-off 5m0s restarting failed container=server'",
+   "Pod spec/deployment: container 'server' resources.limits.memory = 256Mi (requests 64Mi)",
+   "ConfigMap app/model-server-config data.ARGS = '--port=8000 --max-model-len=4096 --reserve-mb=300'",
+   "Same ConfigMap's kubectl.kubernetes.io/last-applied-configuration shows data.ARGS = '--port=8000 --max-model-len=4096' (no --reserve-mb), proving the ARGS key was edited after the initial apply",
+   "server.py in the ConfigMap: `hold = bytearray(a.reserve_mb * 1024 * 1024)  # model weights stand-in` then writes every 4th KB, and prints 'model-server ready' only after the allocation \u2014 no container logs were ever produced, matching an OOM during startup",
+   "Deployment app/model-server status: replicas 2, availableReplicas 1, unavailableReplicas 1, condition Progressing=False reason ProgressDeadlineExceeded ('ReplicaSet \"model-server-57df9fb4d4\" has timed out progressing'); revision 2 with restartedAt 23:10:56Z",
+   "Events in app: Warning Unhealthy 'Readiness probe failed: Get \"http://10.244.0.18:8000/\": connect: connection refused', Warning BackOff 'Back-off restarting failed container server', ReplicaSet SuccessfulCreate model-server-57df9fb4d4-tl6jf",
+   "Healthy pod app/model-server-84f787cc65-srl65 log: 'model-server ready on :8000 max_model_len=4096' (started 23:10:55, before the ConfigMap edit); app/router-774b457949-s2zsw logs show only 'router: request N ok' with no upstream errors, consistent with the single surviving model-server endpoint"
+  ],
+  "fix": "Make the memory reservation consistent with the container memory limit, in one of two ways: (1) revert the ConfigMap to the applied baseline \u2014 `kubectl -n app patch cm model-server-config --type merge -p '{\"data\":{\"ARGS\":\"--port=8000 --max-model-len=4096\"}}'` \u2014 or (2) keep `--reserve-mb=300` and raise the Deployment's container memory limit above it (e.g. `resources.limits.memory: 512Mi`, with a matching requests bump), since a 300 MiB bytearray plus interpreter/runtime overhead needs > 300 MiB. Then delete the crashlooping pod (or roll the Deployment with `kubectl -n app rollout restart deployment/model-server`) so a fresh pod starts with the corrected config and readiness on :8000 passes. Finally, validate the rollout completes (Progressing=True, 1/1 ready) before removing the old ReplicaSet."
+ },
+ "steps": 6,
+ "input_tokens": 51985,
+ "output_tokens": 2945,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-57df9fb4d4-tl6jf",
+    "namespace": "app",
+    "previous": true
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-57df9fb4d4-tl6jf",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-server-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "ReplicaSet",
+    "name": "model-server-57df9fb4d4",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-57df9fb4d4-tl6jf",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-s2zsw",
+    "namespace": "app",
+    "tail": 30
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-84f787cc65-srl65",
+    "namespace": "app",
+    "tail": 20
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "router",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

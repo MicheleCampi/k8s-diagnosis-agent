@@ -1,0 +1,14 @@
+{
+ "diagnosis": {
+  "rule": "R2",
+  "component": "app/model-server-866fd88489-qvsgv container server",
+  "mechanism": "crash-looping, last error: model-server: error: the following arguments are required: --max-model-len"
+ },
+ "findings": [
+  {
+   "rule": "R2",
+   "component": "app/model-server-866fd88489-qvsgv container server",
+   "mechanism": "crash-looping, last error: model-server: error: the following arguments are required: --max-model-len"
+  }
+ ]
+}

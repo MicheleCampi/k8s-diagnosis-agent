@@ -1,0 +1,174 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "Missing `model-server` Service / `model-pool` InferencePool in namespace `app` (root cause of all client 503s via `model-pool-epp`)",
+  "mechanism": "The client posts to `http://inference-gateway.app.svc.cluster.local`, which is the agentgateway that routes to the EPP (`model-pool-epp`) via ext_proc. The EPP was started with `--pool-name model-pool --pool-namespace app`, so it can only route to pods that are registered as endpoints of that pool/service target. The model-server pod itself is Running and Ready on 10.244.0.17:8000, but there is no Service (and no resolvable InferencePool CR) named `model-pool`/`model-server` selecting it, so the EPP's endpoint cache is empty. Every request therefore hits the \"no endpoint candidates\" path and the gateway returns HTTP 503 `ServiceUnavailable` to the client. The fault is in the service/pool registration layer, not in the model server, the gateway binary, or the EPP process.",
+  "evidence": [
+   "pods in ns app: client, inference-gateway, model-pool-epp, model-server \u2014 all 1/1 Running, 0 restarts, no CrashLoop/Failed events",
+   "client logs: 'request 2731 HTTP 503 after 0.0s: {\"error\":{\"message\":\"failed to find endpoint candidates for serving the request\",\"type\":\"server_error\",\"code\":503}}'; aggregate 'by status {0: 2, 200: 13, 503: 2716}' \u2014 essentially 100% 503",
+   "model-pool-epp logs: ERROR handlers/server.go:1206 'Failed to process request' ... error='inference error: ServiceUnavailable - failed to find endpoint candidates for serving the request' on every request",
+   "Service list in ns app contains ONLY: inference-gateway (ClusterIP 80) and model-pool-epp (ClusterIP 9002,9090). No model-server Service exists.",
+   "EndpointSlice list in ns app contains ONLY inference-gateway-hdrvf (10.244.0.20) and model-pool-epp-v5s4j (10.244.0.19). No endpoints for any model-server service.",
+   "InferencePool lookup for name 'model-pool' ns 'app' failed (no matches) in both inference.networking.k8s.io/v1alpha2 and inference.networking.x-k8s.io/v1alpha2",
+   "EPP Deployment args confirm the target it is waiting on: --pool-name model-pool --pool-namespace app --pool-group inference.networking.k8s.io",
+   "model-server pod is healthy: Ready=True since 2026-12-24T23:10:40, container server listening on containerPort 8000, image llm-d-inference-sim:v1.2.0; only transient startup Warning 'Readiness probe failed: dial tcp 10.244.0.17:8000 connection refused' at 23:10:39 before it became ready",
+   "Only startup Warning in the whole namespace besides readiness blip; no image pull, scheduling, or backoff warnings"
+  ],
+  "fix": "Re-create the model server's routing target in namespace `app` so the EPP can discover it: a Service named to match the pool (e.g. `model-server`) with `spec.selector: app=model-server` (the label actually on the model-server pod), `targetPort: 8000`, plus the `model-pool` InferencePool / endpoint-picker target config it references. Simplest immediate check: create a ClusterIP Service selecting `app=model-server` on port 8000, then confirm an EndpointSlice appears with address 10.244.0.17 and that the client's 503 rate drops to 0. Note the EPP's `--pool-name model-pool` must match the name of the pool object that owns those endpoints. (Caveat: the cluster-scoped CRD list is forbidden for this account, so I could not verify whether the InferencePool CRD itself is uninstalled or just the CR; if recreating the CR fails with \"no matches for kind\", the llm-d InferencePool CRDs need to be installed first.)"
+ },
+ "steps": 8,
+ "input_tokens": 106494,
+ "output_tokens": 3537,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "client-6694fb8474-qfsn9",
+    "namespace": "app",
+    "tail": 150
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-pool-epp-d988cdb4b-h67rr",
+    "namespace": "app",
+    "tail": 80
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "EndpointSlice",
+    "namespace": "app"
+   },
+   "is_error": true,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "inference.networking.x-k8s.io/v1alpha2",
+    "kind": "InferencePool",
+    "namespace": "app"
+   },
+   "is_error": true,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-6c49c49cfd-pfrmg",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "discovery.k8s.io/v1",
+    "kind": "EndpointSlice",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-pool-epp",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "client",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "inference.networking.k8s.io/v1alpha2",
+    "kind": "InferencePool",
+    "name": "model-pool",
+    "namespace": "app"
+   },
+   "is_error": true,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "apiextensions.k8s.io/v1",
+    "kind": "CustomResourceDefinition"
+   },
+   "is_error": true,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "gateway.networking.k8s.io/v1",
+    "kind": "InferenceModel",
+    "namespace": "app"
+   },
+   "is_error": true,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

@@ -1,0 +1,14 @@
+{
+ "diagnosis": {
+  "rule": "R3",
+  "component": "app/model-server-66b6d694dc-jccbt",
+  "mechanism": "Pending: 0/1 nodes are available: 1 Insufficient cpu. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod."
+ },
+ "findings": [
+  {
+   "rule": "R3",
+   "component": "app/model-server-66b6d694dc-jccbt",
+   "mechanism": "Pending: 0/1 nodes are available: 1 Insufficient cpu. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod."
+  }
+ ]
+}

@@ -1,0 +1,118 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "ConfigMap \"model-server-config\" in namespace \"app\" (key ARGS) \u2014 consumed by Deployment \"app/model-server\"",
+  "mechanism": "The ConfigMap's `ARGS` key contains a typo: `--max-modle-len=4096` instead of `--max-model-len=4096`. The model-server container is started with `python3 -u /cfg/server.py`, and server.py builds an argparse parser with a **required** `--max-model-len` argument, parsed from `shlex.split(os.environ[\"ARGS\"])`. The Deployment passes `ARGS` via `valueFrom.configMapKeyRef`, so the value is injected from the ConfigMap every time the container (re)starts. When the bad value is parsed, argparse aborts with exit code 2 before the HTTP server ever binds port 8000. The kubelet therefore restarts the container forever (CrashLoopBackOff), and the HTTP readiness probe on `http://:8000/` fails with \"connection refused\" because nothing is listening. A rollout/restart of the Deployment (annotation `kubectl.kubernetes.io/restartedAt: 2026-12-24T23:10:55Z`, generation 2) created ReplicaSet `model-server-866fd88489` whose pod picks up the corrupted ConfigMap, while the previously-started pod from ReplicaSet `model-server-84f787cc65` keeps running with its already-resolved (correct) env snapshot \u2014 so the Deployment reports 1 available replica and traffic is not currently broken, but the rollout is permanently stuck and the workload has no redundancy.",
+  "evidence": [
+   "pods_list_in_namespace(app): model-server-84f787cc65-28xj5 = 1/1 Running (32m, old ReplicaSet); model-server-866fd88489-qvsgv = 0/1 CrashLoopBackOff, 11-13 restarts; router-774b457949-cczkd = 1/1 Running.",
+   "pods_log(model-server-866fd88489-qvsgv, previous): 'model-server: error: the following arguments are required: --max-model-len' \u2014 argparse usage error, no 'model-server ready' line.",
+   "pods_get(model-server-866fd88489-qvsgv): containerStatuses[server].lastState.terminated.exitCode=2, reason=Error; state=waiting reason=CrashLoopBackOff 'back-off 5m0s restarting failed container=server'; restartCount=13; conditions Ready=False ContainersNotReady.",
+   "events_list(app): Warning Unhealthy 'Readiness probe failed: Get http://10.244.0.18:8000/: dial tcp ...: connect: connection refused' on the crashing pod; Warning BackOff 'Back-off restarting failed container server'.",
+   "ConfigMap app/model-server-config, data.ARGS = '--port=8000 --max-modle-len=4096' (note 'modle').",
+   "ConfigMap app/model-server-config, annotation kubectl.kubernetes.io/last-applied-configuration shows data.ARGS = '--port=8000 --max-model-len=4096' (correct spelling) \u2014 proves the live value was changed out-of-band, after the last apply.",
+   "ConfigMap data.server.py: p.add_argument('--port', required=True); p.add_argument('--max-model-len', required=True); a = p.parse_args(shlex.split(os.environ.get('ARGS',''))) \u2014 confirms the required flag name the ARGS must use.",
+   "Deployment app/model-server: env ARGS valueFrom configMapKeyRef name=model-server-config key=ARGS; template annotation kubectl.kubernetes.io/restartedAt=2026-12-24T23:10:55Z; status.replicas=2, readyReplicas=1, unavailableReplicas=1; conditions Progressing=False reason=ProgressDeadlineExceeded 'ReplicaSet model-server-866fd88489 has timed out progressing' since 23:20:56Z.",
+   "ReplicaSet model-server-84f787cc65 and model-server-866fd88489 have byte-identical container specs except pod-template-hash/annotations \u2014 the only differing input is the live ConfigMap content, ruling out a Deployment/manifest change as the cause.",
+   "router pod logs: continuous 'router: request N ok 3-25 ms' with no upstream errors \u2014 the router (and thus the app endpoint) is still served by the old healthy pod, so the user-visible impact is degradation/loss of redundancy, not an outage."
+  ],
+  "fix": "Correct the typo in the ConfigMap so the key value matches the flag server.py requires: `kubectl -n app edit configmap model-server-config` and set `ARGS: \"--port=8000 --max-model-len=4096\"`. Because `ARGS` is injected from the ConfigMap at each container start, the crash-looping container will succeed on its next back-off restart without needing a new rollout; if you want it immediately, `kubectl -n app delete pod model-server-866fd88489-qvsgv`. Then verify the new pod logs 'model-server ready on :8000 max_model_len=4096' and passes readiness, and that Deployment `app/model-server` returns replicas=1, readyReplicas=1 and Progressing=True. Longer term: manage the ConfigMap through apply/GitOps (the corruption came from a live edit \u2014 the last-applied-configuration still has the correct spelling) and add a CI check that `ARGS` only uses flags defined by server.py."
+ },
+ "steps": 6,
+ "input_tokens": 48294,
+ "output_tokens": 3047,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-866fd88489-qvsgv",
+    "namespace": "app",
+    "previous": true,
+    "tail": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "ReplicaSet",
+    "name": "model-server-84f787cc65",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-server-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-cczkd",
+    "namespace": "app",
+    "tail": 40
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-866fd88489-qvsgv",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

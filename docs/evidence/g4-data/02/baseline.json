@@ -1,0 +1,14 @@
+{
+ "diagnosis": {
+  "rule": "R5",
+  "component": "app/client-68d997c546-zprgm",
+  "mechanism": "7 upstream errors in the last 60 s of logs, cause not found by rules"
+ },
+ "findings": [
+  {
+   "rule": "R5",
+   "component": "app/client-68d997c546-zprgm",
+   "mechanism": "7 upstream errors in the last 60 s of logs, cause not found by rules"
+  }
+ ]
+}

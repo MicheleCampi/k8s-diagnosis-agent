@@ -1,0 +1,179 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "Deployment app/model-pool-epp (config: ConfigMap app/model-pool-epp, key flowcontrol.yaml; consumed via --config-file /config/flowcontrol.yaml). Symptom surfaces at Deployment app/inference-gateway and app/client.",
+  "mechanism": "The endpoint picker (EPP) is started with the `flowcontrol.yaml` plugin config, which contains a `concurrency-detector` plugin with `concurrencyMode: requests, maxConcurrency: 1, headroom: 0.0` plus a `flowControl.saturationDetector` referencing it and `defaultRequestTTL: 30s`. With that setting the EPP will only ever admit a single in-flight request to the model server endpoint and has no headroom, so as soon as more concurrent requests arrive they queue behind / are evicted instead of being scheduled (\"Flow control request drop summary ... EvictedContextCancelled\"). Requests that the EPP cannot serve in time never complete the ext_proc exchange with the agentgateway: the gateway logs `failed to initialize extproc client: Status { code: Unavailable, message: \"upstream call timeout\" }` and then fails the request with `ext_proc failed: no more response messages`, returning HTTP 500 after ~10s. The result is that only the requests that happen to win the race succeed (~25% 200) while the rest are cut off at the 10s mark. The load generator (client, PARALLEL=8, MAX_TOKENS=1400) holds 8 concurrent long-running completions at all times, which is far above the EPP's allowed concurrency of 1, so the failure is steady-state rather than intermittent.",
+  "evidence": [
+   "client pod client-7c7c54d6b5-rn9kq logs: 'client: request 671 HTTP 500 after 10.0 s: external processing failed' repeated, summary '672 requests so far, by status {200: 168, 500: 504}' \u2014 ~75% failures, all at exactly 10.0 s",
+   "inference-gateway pod inference-gateway-75959c7c59-mc2kv logs: 'error request gateway=app/inference-gateway listener=http route=app/model-pool ... http.status=500 error=\"ext_proc failed: no more response messages\" reason=ExtProc duration=10001ms' and 'warn http::ext_proc failed to initialize extproc client: Status { code: Unavailable, message: \"upstream call timeout\" } failure_mode=FailOpen'",
+   "Same gateway log shows successful requests 'http.status=200 inferencepool.selected_endpoint=10.244.0.17:8000 duration=14713ms' \u2014 i.e. single completions legitimately take 7-15 s, longer than the 10 s window in which the ext_proc call is being timed out/dropped",
+   "model-pool-epp pod model-pool-epp-b899c4fb6-xvfdx logs: 'Flow control request drop summary poolName=model-pool totalDropped=5 counts={EvictedContextCancelled:5}' (repeatedly: 5, 1, 2, 4) \u2014 EPP is actively evicting queued requests",
+   "ConfigMap app/model-pool-epp, key flowcontrol.yaml: plugins include '- type: concurrency-detector parameters: {concurrencyMode: requests, maxConcurrency: 1, headroom: 0.0}' and 'flowControl: saturationDetector: {pluginRef: concurrency-detector} defaultRequestTTL: 30s'",
+   "Deployment app/model-pool-epp container args: '--config-file /config/flowcontrol.yaml' (not default-plugins.yaml, which has no concurrency limit)",
+   "Deployment app/client env: PARALLEL=\"8\", MAX_TOKENS=\"1400\" (last-applied-configuration shows the original values PARALLEL=1, MAX_TOKENS=10), and the client Deployment has been rolled 3 times (revision 3) in the last minutes \u2014 the load was raised well above the EPP's configured concurrency",
+   "Deployment app/model-server (llm-d-inference-sim) config: 'max-num-seqs': 4, 'max-waiting-queue-length': 1000 \u2014 the backend can handle 4 concurrent sequences, so the artificial bottleneck is the EPP's maxConcurrency=1, not the model server (model-server logs show both gRPC and HTTP servers listening, no errors)"
+  ],
+  "fix": "Remove the artificial concurrency cap from the EPP routing config. Concretely: either (a) change Deployment app/model-pool-epp to use `--config-file /config/default-plugins.yaml` (queue-scorer + kv-cache + prefix-cache, no saturation detector), or (b) edit ConfigMap app/model-pool-epp `flowcontrol.yaml` to drop the `concurrency-detector` plugin / `flowControl.saturationDetector` entry, or raise it to a value that matches real capacity (e.g. `maxConcurrency: 4` to match the model server's max-num-seqs, with some `headroom`, and a `defaultRequestTTL` longer than the ~15 s completions). If the flow-control behaviour is intended, then instead reduce client load (Deployment app/client PARALLEL back to 1-2) and raise the gateway ext_proc timeout so queued requests are not cut off at 10 s. Verify by watching the client's 200/500 ratio and confirming the EPP 'Flow control request drop summary' counts go to zero."
+ },
+ "steps": 7,
+ "input_tokens": 111087,
+ "output_tokens": 3822,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "client-7c7c54d6b5-rn9kq",
+    "namespace": "app",
+    "tail": 80
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-6c49c49cfd-7b9cp",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Service",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "inference-gateway-75959c7c59-mc2kv",
+    "namespace": "app",
+    "tail": 80
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-pool-epp-b899c4fb6-xvfdx",
+    "namespace": "app",
+    "tail": 60
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "inference-gateway",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "inference-gateway",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-pool-epp",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "client",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-pool-epp",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "client",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

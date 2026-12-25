@@ -1,0 +1,168 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "Deployment app/model-server (namespace: app)",
+  "mechanism": "The model-server Deployment was edited to request a full CPU per replica (resources.requests.cpu: \"1\", limits.cpu: \"1\", QoS Guaranteed \u2014 previously requests.cpu was 20m per the last-applied-configuration). With the RollingUpdate strategy (maxSurge: 1, maxUnavailable: 0), the controller must schedule the new surge pod while the old one still runs, requiring 2 full-CPU pods simultaneously on the single node diag-control-plane (3 CPU allocatable). The running pod model-server-7f555b84d4-vr9qv already reserves 1 CPU, and the node cannot fit the second 1-CPU pod, so the new pod model-server-66b6d694dc-jccbt is stuck Pending with FailedScheduling \"Insufficient cpu\". The rollout is blocked: the Deployment reports ProgressDeadlineExceeded and remains stuck between revision 2 (old, running) and revision 3 (new, unschedulable).",
+  "evidence": [
+   "Events (ns app): Warning FailedScheduling on pod model-server-66b6d694dc-jccbt: '0/1 nodes are available: 1 Insufficient cpu. preemption: 0/1 nodes are available: 1 No preemption victims found' (23:35:36), pod Pending since 23:10:30",
+   "Deployment app/model-server spec: generation 4, revision 3; container resources requests cpu: \"1\", memory: 256Mi; limits cpu: \"1\", memory: 256Mi; strategy RollingUpdate maxSurge 1 maxUnavailable 0",
+   "Deployment app/model-server status: unavailableReplicas 1, replicas 2, condition Progressing=False reason=ProgressDeadlineExceeded 'ReplicaSet model-server-66b6d694dc has timed out progressing' (23:20:31)",
+   "Deployment annotation kubectl.kubernetes.io/last-applied-configuration shows previous resources: requests cpu: \"20m\", memory: \"64Mi\", limits memory: \"256Mi\" \u2014 CPU was raised to 1",
+   "Running pod model-server-7f555b84d4-vr9qv (old ReplicaSet) requests cpu: \"1\" memory: 256Mi and is Running 1/1, holding 1 CPU of node capacity; pod status qosClass: Guaranteed",
+   "Node diag-control-plane (only node): status.allocatable cpu: \"3\", Ready=True",
+   "Other workload pods reserve small CPU (router 10m, mcp 50m, agent 50m, victims 5m each), so the remaining free allocatable is less than the 1 CPU the surge pod needs",
+   "Pending pod status conditions: PodScheduled=False, reason Unschedulable, message '0/1 nodes are available: 1 Insufficient cpu'"
+  ],
+  "fix": "Reduce the CPU request on the model-server Deployment back to a sane value (e.g., requests.cpu: 20m\u2013100m, matching the previous configuration) so the surge pod fits alongside the running one on the 3-CPU node: kubectl edit deployment model-server -n app (or re-apply the original manifest), which will trigger a new rollout that schedules successfully. If a 1-CPU reservation is genuinely needed, either add capacity to the cluster or use Recreate strategy / allow maxUnavailable so the old pod is terminated before the new one starts."
+ },
+ "steps": 7,
+ "input_tokens": 100725,
+ "output_tokens": 4099,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-66b6d694dc-jccbt",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Node"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Node",
+    "name": "diag-control-plane"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-7f555b84d4-vr9qv",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_list",
+   "input": {},
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "mcp-7487b88f6f-8vvrn",
+    "namespace": "mcp"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "resolver-65dd9d86db-vptv9",
+    "namespace": "agent-dns"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "agent",
+    "namespace": "agent"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "router-774b457949-gl74p",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "p-a1",
+    "namespace": "victim"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "p-b2",
+    "namespace": "victim"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "p-b3",
+    "namespace": "victim"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "p-exec",
+    "namespace": "victim"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

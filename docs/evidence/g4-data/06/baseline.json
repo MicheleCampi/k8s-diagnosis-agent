@@ -1,0 +1,14 @@
+{
+ "diagnosis": {
+  "rule": "R8",
+  "component": "HorizontalPodAutoscaler app/keda-hpa-model-server",
+  "mechanism": "not scaling: the HPA was unable to compute the replica count: unable to get external metric app/s0-prometheus/&LabelSelector{MatchLabels:map[string]string{scaledobject.keda.sh/name: model-server,},MatchExpressions:[]LabelSelectorRequirement{},}: unable to fetch metrics from external metrics API: rpc error: code "
+ },
+ "findings": [
+  {
+   "rule": "R8",
+   "component": "HorizontalPodAutoscaler app/keda-hpa-model-server",
+   "mechanism": "not scaling: the HPA was unable to compute the replica count: unable to get external metric app/s0-prometheus/&LabelSelector{MatchLabels:map[string]string{scaledobject.keda.sh/name: model-server,},MatchExpressions:[]LabelSelectorRequirement{},}: unable to fetch metrics from external metrics API: rpc error: code "
+  }
+ ]
+}

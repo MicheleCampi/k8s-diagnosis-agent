@@ -1,0 +1,24 @@
+{
+ "diagnosis": {
+  "rule": "R7",
+  "component": "ReplicaSet app/model-server-564546998c",
+  "mechanism": "pods not created: Error creating: admission webhook \"ivpol.validate.kyverno.svc-fail-finegrained-verify-model-server-image\" denied the request: Policy verify-model-server-image failed: the model server image has no signature from the release workflow; verification details: image \"mirror.gcr.io/library/python:3.13-sli"
+ },
+ "findings": [
+  {
+   "rule": "R7",
+   "component": "ReplicaSet app/model-server-564546998c",
+   "mechanism": "pods not created: Error creating: admission webhook \"ivpol.validate.kyverno.svc-fail-finegrained-verify-model-server-image\" denied the request: Policy verify-model-server-image failed: the model server image has no signature from the release workflow; verification details: image \"mirror.gcr.io/library/python:3.13-sli"
+  },
+  {
+   "rule": "R4",
+   "component": "Service app/model-server",
+   "mechanism": "no ready endpoints: no pod matches the selector"
+  },
+  {
+   "rule": "R5",
+   "component": "app/router-774b457949-x6c8c",
+   "mechanism": "118 upstream errors in the last 60 s of logs, cause not found by rules"
+  }
+ ]
+}

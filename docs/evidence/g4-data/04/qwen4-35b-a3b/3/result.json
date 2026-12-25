@@ -1,0 +1,191 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "Deployment app/model-server (namespace `app`)",
+  "mechanism": "The Deployment was updated from 1 replica to 2 replicas, and its pod template now requests a `gpu` resource claim from the ResourceClaimTemplate `one-gpu` (exactly 1 device of deviceClassName `gpu.example.com`). The cluster has only one node (diag-control-plane) and only one allocatable GPU device from the DRA example driver, which is already allocated to the first replica (claim model-server-5894d9c646-mtklb-gpu-7tv4w, state allocated/reserved). The second pod (model-server-5894d9c646-s8skh) has a pending ResourceClaim (model-server-5894d9c646-s8skh-gpu-g28hn) and the scheduler cannot place it: \"0/1 nodes are available: 1 cannot allocate all claims\" \u2014 the deployment now asks for more GPUs than exist. Deployment condition Available=False (MinimumReplicasUnavailable), readyReplicas=1 of replicas=2.",
+  "evidence": [
+   "Deployment app/model-server spec.replicas=2, generation=3; its kubectl.kubernetes.io/last-applied-configuration shows replicas:1 and no GPU claims, i.e. it was scaled up and gained the gpu claim",
+   "Pod template has resources.claims=[gpu] and resourceClaims[name=gpu, resourceClaimTemplateName=one-gpu]",
+   "ResourceClaimTemplate app/one-gpu requests exactly 1 device of deviceClassName gpu.example.com",
+   "Pod model-server-5894d9c646-s8skh: Pending, Unschedulable, message '0/1 nodes are available: 1 cannot allocate all claims. preemption: 0/1 nodes are available: 1 Preemption is not helpful for scheduling.'",
+   "ResourceClaim app/model-server-5894d9c646-s8skh-gpu-g28hn status: pending (never allocated); ResourceClaim ...-mtklb-gpu-7tv4w state: allocated,reserved with device k8s.gpu.example.com/gpu=common",
+   "Only one node exists (diag-control-plane) and its status.allocatable lists no GPU resource names (capacity/allocatable show only cpu, memory, ephemeral-storage, pods)",
+   "Running pod mtklb is Ready and router logs show all requests 'ok' (3000+ requests, no errors) \u2014 the earlier 'Readiness probe failed ... connection refused' events were transient startup blips, and the app is serving traffic through the single available replica"
+  ],
+  "fix": "Revert app/model-server to a replica count the cluster can actually satisfy: set spec.replicas=1 (e.g. kubectl -n app patch deployment model-server --type=merge -p '{\"spec\":{\"replicas\":1}}'). Alternatively, if 2 replicas with GPU are genuinely required, add a second node with a GPU device (or make the DRA driver expose more devices of class gpu.example.com) so a second claim can be allocated. Also review why the deployment was scaled from 1 to 2 replicas while attaching a GPU claim in a single-GPU cluster."
+ },
+ "steps": 9,
+ "input_tokens": 107415,
+ "output_tokens": 3296,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-5894d9c646-s8skh",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-5894d9c646-mtklb",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "resource.k8s.io/v1alpha3",
+    "kind": "ResourceClaimTemplate",
+    "name": "one-gpu"
+   },
+   "is_error": true,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Node"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "router-774b457949-qnjvf",
+    "namespace": "app",
+    "tail": 40
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "resource.k8s.io/v1",
+    "kind": "ResourceClaim"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "resource.k8s.io/v1",
+    "kind": "ResourceClaimTemplate"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "Node",
+    "name": "diag-control-plane"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "resource.k8s.io/v1",
+    "kind": "ResourceClaimTemplate",
+    "name": "one-gpu"
+   },
+   "is_error": true,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "resource.k8s.io/v1",
+    "kind": "ResourceClaim",
+    "name": "model-server-5894d9c646-s8skh-gpu-g28hn",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "resource.k8s.io/v1",
+    "kind": "ResourceClaimTemplate",
+    "labelSelector": "none=none"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_list",
+   "input": {
+    "apiVersion": "resource.k8s.io/v1",
+    "kind": "ResourceClaimTemplate",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "resource.k8s.io/v1alpha3",
+    "kind": "ResourceClaimTemplate",
+    "name": "one-gpu",
+    "namespace": "app"
+   },
+   "is_error": true,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "resource.k8s.io/v1",
+    "kind": "ResourceClaimTemplate",
+    "name": "one-gpu",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}

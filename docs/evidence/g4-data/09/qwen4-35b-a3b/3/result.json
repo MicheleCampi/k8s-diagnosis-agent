@@ -1,0 +1,93 @@
+{
+ "model": "qwen4-35b-a3b",
+ "outcome": "diagnosed",
+ "diagnosis": {
+  "healthy": false,
+  "component": "ConfigMap app/model-server-config (key ARGS)",
+  "mechanism": "The ARGS key in ConfigMap model-server-config was changed from '--port=8000 --max-model-len=4096' to include '--reserve-mb=300'. server.py allocates a bytearray of reserve_mb*1024*1024 bytes (~300 MB) and touches every page, committing that memory. The model-server container has a 256Mi memory limit, so the allocation exceeds it and the kernel OOM-kills the process (exit code 137) before it ever binds port 8000. This produces a CrashLoopBackOff. A subsequent deployment restart (restartedAt 23:10:56) created ReplicaSet model-server-57df9fb4d4 whose pod reads the new config and crashes repeatedly.",
+  "evidence": [
+   "Pod app/model-server-57df9fb4d4-tl6jf is in CrashLoopBackOff with 8 restarts",
+   "Container status lastState.terminated reason=OOMKilled exitCode=137",
+   "Container memory limit is 256Mi",
+   "ConfigMap model-server-config current ARGS='--port=8000 --max-model-len=4096 --reserve-mb=300'",
+   "ConfigMap last-applied-configuration shows original ARGS='--port=8000 --max-model-len=4096' (without --reserve-mb)",
+   "server.py: hold = bytearray(a.reserve_mb * 1024 * 1024) then writes to every 4096-byte chunk (commits ~300MB)",
+   "Deployment model-server has ProgressDeadlineExceeded condition; old ReplicaSet pod model-server-84f787cc65-srl65 (started before the edit) is Running/Ready with 0 restarts"
+  ],
+  "fix": "Remove '--reserve-mb=300' from the ARGS key in ConfigMap app/model-server-config (restore it to '--port=8000 --max-model-len=4096'), or alternatively raise the model-server container's memory limit above 300Mi (e.g., to 512Mi). Then restart the rollout so the pod picks up the corrected configuration."
+ },
+ "steps": 5,
+ "input_tokens": 41323,
+ "output_tokens": 4046,
+ "tool_calls": [
+  {
+   "name": "pods_list_in_namespace",
+   "input": {
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "events_list",
+   "input": {
+    "namespace": "app",
+    "limit": 50
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_log",
+   "input": {
+    "name": "model-server-57df9fb4d4-tl6jf",
+    "namespace": "app",
+    "previous": true,
+    "tail": 100
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-57df9fb4d4-tl6jf",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "name": "model-server-config",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "resources_get",
+   "input": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "name": "model-server",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  },
+  {
+   "name": "pods_get",
+   "input": {
+    "name": "model-server-84f787cc65-srl65",
+    "namespace": "app"
+   },
+   "is_error": false,
+   "offered": true
+  }
+ ],
+ "not_offered_calls": 0
+}
