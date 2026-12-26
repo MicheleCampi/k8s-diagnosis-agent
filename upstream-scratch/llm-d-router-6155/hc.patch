@@ -1,0 +1,122 @@
+diff --git a/test/coordinator/e2e/coordinator/setup_test.go b/test/coordinator/e2e/coordinator/setup_test.go
+index ca603142..c8dd0f8d 100644
+--- a/test/coordinator/e2e/coordinator/setup_test.go
++++ b/test/coordinator/e2e/coordinator/setup_test.go
+@@ -18,9 +18,11 @@ package coordinate2e
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"fmt"
+ 	"net/http"
+ 	"os/exec"
++	"regexp"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+@@ -301,14 +303,18 @@ func renameEPPConfigVolume(docs []string, cmName string) []string {
+ }
+ 
+ // addEPPArgs adds --enable-endpoints-api for waitForWorkerRoles. Agentgateway
+-// uses plaintext gRPC and also needs --secure-serving=false. Requiring the
+-// anchor to match once prevents a manifest change from silently omitting or
+-// duplicating the flags.
++// uses plaintext gRPC and also needs --secure-serving=false. Envoy health
++// checks the EPP over gRPC on its ext_proc port, which answers only with
++// --health-checking, as the charts set it. Requiring the anchor to match once
++// prevents a manifest change from silently omitting or duplicating the flags.
+ func addEPPArgs(docs []string) []string {
+ 	const anchor = "        - --allow-experimental-plugins=true\n"
+ 	args := anchor + "        - --enable-endpoints-api\n"
+-	if gatewayKind == gatewayAgentgateway {
++	switch gatewayKind {
++	case gatewayAgentgateway:
+ 		args += "        - --secure-serving=false\n"
++	case gatewayEnvoy:
++		args += "        - --health-checking\n"
+ 	}
+ 	out := make([]string, len(docs))
+ 	matches := 0
+@@ -449,6 +455,9 @@ func createRouter(nsName, routerConfig string) []string {
+ // The Service outlives the per-spec Deployment. Wait for the new pod
+ // to become reachable through the same route as the test request.
+ func waitForCoordinatorReady() {
++	if gatewayKind == gatewayEnvoy {
++		waitForEnvoyHealthChecksPass(getNamespace())
++	}
+ 	if gatewayKind != gatewayRouter {
+ 		waitForPhaseRoutesReady()
+ 	} else if session := forwardGateway(getNamespace()); session != nil {
+@@ -479,6 +488,72 @@ func waitForPhaseRoutesReady() {
+ 	}
+ }
+ 
++// envoyHealthCheckSuccess matches the Prometheus line of an ext_proc cluster's
++// health_check_success counter.
++var envoyHealthCheckSuccess = regexp.MustCompile(`(?m)^envoy_cluster_health_check_success\{envoy_cluster_name="(ext_proc_[a-z]+)"\} (\d+)$`)
++
++// envoyHealthChecks returns the health_check_success counter of each ext_proc
++// cluster, summed over the Envoy pods.
++func envoyHealthChecks(ctx context.Context, nsName string) (map[string]int, error) {
++	pods, err := testConfig.KubeCli.CoreV1().Pods(nsName).List(ctx, metav1.ListOptions{LabelSelector: "app=envoy"})
++	if err != nil {
++		return nil, err
++	}
++	if len(pods.Items) == 0 {
++		return nil, errors.New("no Envoy pod")
++	}
++	counts := map[string]int{}
++	for i := range pods.Items {
++		out, err := testConfig.KubeCli.CoreV1().Pods(nsName).
++			ProxyGet("http", pods.Items[i].Name, "19001", "/stats/prometheus", map[string]string{"filter": "ext_proc"}).
++			DoRaw(ctx)
++		if err != nil {
++			return nil, err
++		}
++		for _, m := range envoyHealthCheckSuccess.FindAllStringSubmatch(string(out), -1) {
++			n, err := strconv.Atoi(m[2])
++			if err != nil {
++				return nil, err
++			}
++			counts[m[1]] += n
++		}
++	}
++	return counts, nil
++}
++
++// waitForEnvoyHealthChecksPass waits until the active health check of each
++// Envoy ext_proc cluster passes against the EPP of this spec. The counters
++// outlive the EPP, since the Envoy Deployment is shared, so the wait needs a
++// success that comes after the call. Without it, a health check that never
++// passes leaves each cluster in panic mode: with one host per EPP pod, Envoy
++// keeps calling a deleted EPP.
++func waitForEnvoyHealthChecksPass(nsName string) {
++	ginkgo.By("Waiting for Envoy's health checks of the EPP to pass")
++	var before map[string]int
++	gomega.Eventually(func() error {
++		ctx, cancel := context.WithTimeout(testConfig.Context, 5*time.Second)
++		defer cancel()
++		var err error
++		before, err = envoyHealthChecks(ctx, nsName)
++		return err
++	}, readyTimeout, defaultInterval).Should(gomega.Succeed())
++	gomega.Expect(before).NotTo(gomega.BeEmpty(), "Envoy reports no ext_proc health check")
++	gomega.Eventually(func() error {
++		ctx, cancel := context.WithTimeout(testConfig.Context, 5*time.Second)
++		defer cancel()
++		now, err := envoyHealthChecks(ctx, nsName)
++		if err != nil {
++			return err
++		}
++		for cluster, n := range before {
++			if now[cluster] <= n {
++				return fmt.Errorf("no health check of %s passed since the wait started (%d successes)", cluster, now[cluster])
++			}
++		}
++		return nil
++	}, readyTimeout, defaultInterval).Should(gomega.Succeed())
++}
++
+ // dumpGWExtProcStats prints the gateway's ext_proc filter and EPP cluster stats
+ // (stream failures, connect failures, healthy members). Envoy answers a failed
+ // ext_proc call with an empty 500 that no EPP or access log line explains, so
