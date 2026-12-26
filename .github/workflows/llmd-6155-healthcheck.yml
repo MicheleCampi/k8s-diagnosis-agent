@@ -129,7 +129,7 @@ jobs:
       - name: Report
         if: always()
         run: |
-          echo "=== monitor ==="; head -60 "$RUNNER_TEMP/monitor.log"; grep -E " (ext_proc_epd|pod) " "$RUNNER_TEMP/monitor.log" | tail -n 2000 || true
+          echo "=== monitor ==="; head -60 "$RUNNER_TEMP/monitor.log"; grep -E " (ext_proc_epd::|pod )" "$RUNNER_TEMP/monitor.log" | tail -n 2000 || true
           grep -A12 -E "^topology (envoy|router)" "$RUNNER_TEMP/e2e.log" | head -60 || true
           grep -E "requests per worker revision|handled per replacement|Ran [0-9]+ of [0-9]+ Specs|SUCCESS!|FAIL!" "$RUNNER_TEMP/e2e.log" || true
           grep -E "\[FAILED\]" "$RUNNER_TEMP/e2e.log" | head -5 || true
