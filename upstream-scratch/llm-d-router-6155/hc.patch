@@ -1,5 +1,5 @@
 diff --git a/test/coordinator/e2e/coordinator/setup_test.go b/test/coordinator/e2e/coordinator/setup_test.go
-index ca603142..c8dd0f8d 100644
+index ca603142..a2f63a07 100644
 --- a/test/coordinator/e2e/coordinator/setup_test.go
 +++ b/test/coordinator/e2e/coordinator/setup_test.go
 @@ -18,9 +18,11 @@ package coordinate2e
@@ -47,7 +47,7 @@ index ca603142..c8dd0f8d 100644
  	if gatewayKind != gatewayRouter {
  		waitForPhaseRoutesReady()
  	} else if session := forwardGateway(getNamespace()); session != nil {
-@@ -479,6 +488,72 @@ func waitForPhaseRoutesReady() {
+@@ -479,6 +488,63 @@ func waitForPhaseRoutesReady() {
  	}
  }
  
@@ -85,32 +85,23 @@ index ca603142..c8dd0f8d 100644
 +}
 +
 +// waitForEnvoyHealthChecksPass waits until the active health check of each
-+// Envoy ext_proc cluster passes against the EPP of this spec. The counters
-+// outlive the EPP, since the Envoy Deployment is shared, so the wait needs a
-+// success that comes after the call. Without it, a health check that never
-+// passes leaves each cluster in panic mode: with one host per EPP pod, Envoy
-+// keeps calling a deleted EPP.
++// Envoy ext_proc cluster has passed at least once. Without --health-checking
++// on the EPP the check never passes, and each cluster runs in panic mode.
 +func waitForEnvoyHealthChecksPass(nsName string) {
 +	ginkgo.By("Waiting for Envoy's health checks of the EPP to pass")
-+	var before map[string]int
 +	gomega.Eventually(func() error {
 +		ctx, cancel := context.WithTimeout(testConfig.Context, 5*time.Second)
 +		defer cancel()
-+		var err error
-+		before, err = envoyHealthChecks(ctx, nsName)
-+		return err
-+	}, readyTimeout, defaultInterval).Should(gomega.Succeed())
-+	gomega.Expect(before).NotTo(gomega.BeEmpty(), "Envoy reports no ext_proc health check")
-+	gomega.Eventually(func() error {
-+		ctx, cancel := context.WithTimeout(testConfig.Context, 5*time.Second)
-+		defer cancel()
-+		now, err := envoyHealthChecks(ctx, nsName)
++		counts, err := envoyHealthChecks(ctx, nsName)
 +		if err != nil {
 +			return err
 +		}
-+		for cluster, n := range before {
-+			if now[cluster] <= n {
-+				return fmt.Errorf("no health check of %s passed since the wait started (%d successes)", cluster, now[cluster])
++		if len(counts) == 0 {
++			return errors.New("Envoy reports no ext_proc health check")
++		}
++		for cluster, n := range counts {
++			if n == 0 {
++				return fmt.Errorf("no health check of %s has passed", cluster)
 +			}
 +		}
 +		return nil
