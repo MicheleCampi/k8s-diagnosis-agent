@@ -1,5 +1,5 @@
 diff --git a/test/coordinator/e2e/coordinator/rolling_restart_test.go b/test/coordinator/e2e/coordinator/rolling_restart_test.go
-index 2cdb94cb..93dc0bfd 100644
+index 2cdb94cb..e408c3ee 100644
 --- a/test/coordinator/e2e/coordinator/rolling_restart_test.go
 +++ b/test/coordinator/e2e/coordinator/rolling_restart_test.go
 @@ -173,6 +173,45 @@ var _ = ginkgo.Describe("Coordinator pipeline - two active replicas", func() {
@@ -36,7 +36,7 @@ index 2cdb94cb..93dc0bfd 100644
 +							continue
 +						}
 +						for _, l := range strings.Split(string(out), "\n") {
-+							if strings.HasPrefix(l, "ext_proc_epd::") && (strings.Contains(l, "::health_flags::") || strings.Contains(l, "::cx_connect_fail::") || strings.Contains(l, "::rq_error::") || strings.Contains(l, "::rq_success::") || strings.Contains(l, "::cx_active::")) {
++							if strings.HasPrefix(l, "ext_proc_epd::") && (strings.Contains(l, "::health_flags::") || strings.Contains(l, "::cx_connect_fail::") || strings.Contains(l, "::rq_error::") || strings.Contains(l, "::rq_success::") || strings.Contains(l, "::cx_active::") || strings.Contains(l, "::rq_active::")) {
 +								ginkgo.GinkgoWriter.Printf("DBG %s %s\n", ts, l)
 +							}
 +						}
@@ -48,6 +48,30 @@ index 2cdb94cb..93dc0bfd 100644
  			restartDeployment(nsName, name)
  			waitForRollout(nsName, name, before)
  			restartEnd := time.Now()
+@@ -181,6 +220,23 @@ var _ = ginkgo.Describe("Coordinator pipeline - two active replicas", func() {
+ 
+ 			after := getPodNames(map[string]string{"app": name})
+ 			results := traffic.snapshot()
++			hist := map[int][2]int{}
++			for _, r := range results {
++				sec := int(r.start.Sub(restartStart).Seconds())
++				h := hist[sec]
++				if r.status == 200 {
++					h[0]++
++				} else {
++					h[1]++
++				}
++				hist[sec] = h
++			}
++			for sec := -10; sec < 120; sec++ {
++				if h, ok := hist[sec]; ok {
++					ginkgo.GinkgoWriter.Printf("DBGH +%ds ok=%d fail=%d\n", sec, h[0], h[1])
++				}
++			}
++			ginkgo.GinkgoWriter.Printf("DBGH restartStart %s\n", restartStart.UTC().Format("15:04:05.000"))
+ 			report := summarizeHATraffic(results, restartStart, restartEnd)
+ 			ginkgo.AddReportEntry("rolling restart ("+gatewayKind+")", report.String())
+ 			ginkgo.GinkgoWriter.Println(report.String())
 diff --git a/test/coordinator/e2e/coordinator/setup_test.go b/test/coordinator/e2e/coordinator/setup_test.go
 index ca603142..32d66a6d 100644
 --- a/test/coordinator/e2e/coordinator/setup_test.go
@@ -110,9 +134,18 @@ index 046cd2fb..c050a7e4 100644
                healthy_threshold: 2
                reuse_connection: true
 diff --git a/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml b/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
-index 7c05592b..1819592b 100644
+index 7c05592b..b57c1af0 100644
 --- a/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
 +++ b/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
+@@ -52,7 +52,7 @@ data:
+                           domains: ["*"]
+                           routes:
+                             - match:
+-                                prefix: "/stats/prometheus"
++                                prefix: "/"
+                               route:
+                                 cluster: "prometheus_stats"
+                     http_filters:
 @@ -265,6 +265,9 @@ data:
            health_checks:
              - timeout: 2s

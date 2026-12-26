@@ -1,4 +1,4 @@
-# Scratch harness (round 6: debug watcher, drain 5s vs 30s, headless): #6155 fix on main cda85139; headless lanes also merge PR #6108. Never merged.
+# Scratch harness (round 7: Envoy /clusters visible, e2e vs chart-like DNS settings, headless): #6155 fix on main cda85139; headless lanes also merge PR #6108. Never merged.
 name: llmd-6155-healthcheck
 
 on:
@@ -72,10 +72,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: drain5-1, pr6108: "yes", headless: "yes"}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: drain5-2, pr6108: "yes", headless: "yes"}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: drain30-1, pr6108: "yes", headless: "yes", drain30: "yes"}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: drain30-2, pr6108: "yes", headless: "yes", drain30: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: e2e-1, pr6108: "yes", headless: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: dns-1, pr6108: "yes", headless: "yes", dns: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: dns-2, pr6108: "yes", headless: "yes", dns: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: dns-drain30-1, pr6108: "yes", headless: "yes", dns: "yes", drain30: "yes"}
     name: e2e (${{ matrix.lane }}, run ${{ matrix.run }})
     steps:
       - uses: actions/checkout@v4
@@ -104,6 +104,10 @@ jobs:
             sed -i 's/^\thaDrainTimeout       = "5s"$/\thaDrainTimeout       = "30s"/; s/^\thaGracePeriodSeconds = int64(30)$/\thaGracePeriodSeconds = int64(60)/' test/coordinator/e2e/coordinator/rolling_restart_test.go
             grep -n "haDrainTimeout       =\|haGracePeriodSeconds =" test/coordinator/e2e/coordinator/rolling_restart_test.go
           fi
+          if [ "${{ matrix.dns }}" = "yes" ]; then
+            sed -i '/^        - name: ext_proc_epd$/{n;s/$/\n          dns_refresh_rate: 1s\n          ignore_health_on_host_removal: true/}' test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
+            grep -n -A3 "name: ext_proc_epd$" test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
+          fi
           git diff --stat
           if [ -n "${{ matrix.focus }}" ]; then
             sed -i 's|ginkgo run --procs="${E2E_NUM_PROCS:-1}"|ginkgo run --focus "${{ matrix.focus }}" --procs="${E2E_NUM_PROCS:-1}"|' test/scripts/e2e-common.sh
@@ -127,7 +131,7 @@ jobs:
       - name: Report
         if: always()
         run: |
-          grep -E "DBG " "$RUNNER_TEMP/e2e.log" | head -n 3000 || true
+          grep -E "DBGH " "$RUNNER_TEMP/e2e.log" || true
           grep -A12 -E "^topology (envoy|router)" "$RUNNER_TEMP/e2e.log" | head -60 || true
           grep -E "requests per worker revision|handled per replacement|Ran [0-9]+ of [0-9]+ Specs|SUCCESS!|FAIL!" "$RUNNER_TEMP/e2e.log" || true
           grep -E "\[FAILED\]" "$RUNNER_TEMP/e2e.log" | head -5 || true
