@@ -1,8 +1,40 @@
 diff --git a/test/coordinator/e2e/coordinator/rolling_restart_test.go b/test/coordinator/e2e/coordinator/rolling_restart_test.go
-index 2cdb94cb..e408c3ee 100644
+index 2cdb94cb..2f6bcf5b 100644
 --- a/test/coordinator/e2e/coordinator/rolling_restart_test.go
 +++ b/test/coordinator/e2e/coordinator/rolling_restart_test.go
-@@ -173,6 +173,45 @@ var _ = ginkgo.Describe("Coordinator pipeline - two active replicas", func() {
+@@ -170,9 +170,77 @@ var _ = ginkgo.Describe("Coordinator pipeline - two active replicas", func() {
+ 			})
+ 			defer stopTraffic()
+ 
++			if dbgNoCache {
++				cms := testConfig.KubeCli.CoreV1().ConfigMaps("kube-system")
++				cm, err := cms.Get(ctx, "coredns", metav1.GetOptions{})
++				gomega.Expect(err).NotTo(gomega.HaveOccurred())
++				ginkgo.GinkgoWriter.Printf("DBG Corefile before:\n%s\n", cm.Data["Corefile"])
++				cm.Data["Corefile"] = regexp.MustCompile(`(?s)\n\s*cache \d+(\s*\{[^}]*\})?`).ReplaceAllString(cm.Data["Corefile"], "")
++				_, err = cms.Update(ctx, cm, metav1.UpdateOptions{})
++				gomega.Expect(err).NotTo(gomega.HaveOccurred())
++				ginkgo.GinkgoWriter.Printf("DBG Corefile now:\n%s\n", cm.Data["Corefile"])
++				err = testConfig.KubeCli.CoreV1().Pods("kube-system").DeleteCollection(ctx, metav1.DeleteOptions{}, metav1.ListOptions{LabelSelector: "k8s-app=kube-dns"})
++				gomega.Expect(err).NotTo(gomega.HaveOccurred())
++				gomega.Eventually(func() int {
++					pl, _ := testConfig.KubeCli.CoreV1().Pods("kube-system").List(ctx, metav1.ListOptions{LabelSelector: "k8s-app=kube-dns"})
++					n := 0
++					for _, p := range pl.Items {
++						if p.DeletionTimestamp != nil {
++							continue
++						}
++						for _, c := range p.Status.Conditions {
++							if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
++								n++
++							}
++						}
++					}
++					return n
++				}, 2*time.Minute, time.Second).Should(gomega.BeNumerically(">=", 2))
++				ginkgo.GinkgoWriter.Printf("DBG coredns restarted without cache\n")
++				time.Sleep(10 * time.Second)
++			}
  			time.Sleep(haTrafficWarmup)
  			ginkgo.By("Restarting " + name + " one replica at a time")
  			restartStart := time.Now()
@@ -48,7 +80,7 @@ index 2cdb94cb..e408c3ee 100644
  			restartDeployment(nsName, name)
  			waitForRollout(nsName, name, before)
  			restartEnd := time.Now()
-@@ -181,6 +220,23 @@ var _ = ginkgo.Describe("Coordinator pipeline - two active replicas", func() {
+@@ -181,6 +249,23 @@ var _ = ginkgo.Describe("Coordinator pipeline - two active replicas", func() {
  
  			after := getPodNames(map[string]string{"app": name})
  			results := traffic.snapshot()
@@ -72,6 +104,12 @@ index 2cdb94cb..e408c3ee 100644
  			report := summarizeHATraffic(results, restartStart, restartEnd)
  			ginkgo.AddReportEntry("rolling restart ("+gatewayKind+")", report.String())
  			ginkgo.GinkgoWriter.Println(report.String())
+@@ -1207,3 +1292,5 @@ const (
+ 	haImageA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAATUlEQVR42u3PQQkAAAgAseufzFhG8C0MVmBNvZaAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAwGUBXXKAtcSdyf4AAAAASUVORK5CYII="
+ 	haImageB = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAATElEQVR42u3PQQkAAAgAseufzFhG8C0MVmDVPCcgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgcFhb+4C1rLBtyQAAAABJRU5ErkJggg=="
+ )
++
++const dbgNoCache = false
 diff --git a/test/coordinator/e2e/coordinator/setup_test.go b/test/coordinator/e2e/coordinator/setup_test.go
 index ca603142..32d66a6d 100644
 --- a/test/coordinator/e2e/coordinator/setup_test.go

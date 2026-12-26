@@ -1,4 +1,4 @@
-# Scratch harness (round 7: Envoy /clusters visible, e2e vs chart-like DNS settings, headless): #6155 fix on main cda85139; headless lanes also merge PR #6108. Never merged.
+# Scratch harness (round 8: repeat chart-like DNS + drain 30s, and CoreDNS cache off with drain 5s, headless): #6155 fix on main cda85139; headless lanes also merge PR #6108. Never merged.
 name: llmd-6155-healthcheck
 
 on:
@@ -72,10 +72,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: e2e-1, pr6108: "yes", headless: "yes"}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: dns-1, pr6108: "yes", headless: "yes", dns: "yes"}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: dns-2, pr6108: "yes", headless: "yes", dns: "yes"}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: dns-drain30-1, pr6108: "yes", headless: "yes", dns: "yes", drain30: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", pr6108: "yes", headless: "yes", dns: "yes", run: dns-drain30-2, drain30: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", pr6108: "yes", headless: "yes", dns: "yes", run: dns-drain30-3, drain30: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", pr6108: "yes", headless: "yes", dns: "yes", run: dns-nocache-1, nocache: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", pr6108: "yes", headless: "yes", dns: "yes", run: dns-nocache-2, nocache: "yes"}
     name: e2e (${{ matrix.lane }}, run ${{ matrix.run }})
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +108,10 @@ jobs:
             sed -i '/^        - name: ext_proc_epd$/{n;s/$/\n          dns_refresh_rate: 1s\n          ignore_health_on_host_removal: true/}' test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
             grep -n -A3 "name: ext_proc_epd$" test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
           fi
+          if [ "${{ matrix.nocache }}" = "yes" ]; then
+            sed -i 's/^const dbgNoCache = false$/const dbgNoCache = true/' test/coordinator/e2e/coordinator/rolling_restart_test.go
+            grep -n "^const dbgNoCache" test/coordinator/e2e/coordinator/rolling_restart_test.go
+          fi
           git diff --stat
           if [ -n "${{ matrix.focus }}" ]; then
             sed -i 's|ginkgo run --procs="${E2E_NUM_PROCS:-1}"|ginkgo run --focus "${{ matrix.focus }}" --procs="${E2E_NUM_PROCS:-1}"|' test/scripts/e2e-common.sh
@@ -131,7 +135,7 @@ jobs:
       - name: Report
         if: always()
         run: |
-          grep -E "DBGH " "$RUNNER_TEMP/e2e.log" || true
+          grep -E "DBGH |DBG coredns|cache" "$RUNNER_TEMP/e2e.log" | head -80 || true
           grep -A12 -E "^topology (envoy|router)" "$RUNNER_TEMP/e2e.log" | head -60 || true
           grep -E "requests per worker revision|handled per replacement|Ran [0-9]+ of [0-9]+ Specs|SUCCESS!|FAIL!" "$RUNNER_TEMP/e2e.log" || true
           grep -E "\[FAILED\]" "$RUNNER_TEMP/e2e.log" | head -5 || true
