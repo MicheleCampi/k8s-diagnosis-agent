@@ -1,4 +1,4 @@
-# Scratch harness (round 5: CoreDNS cache on/off, headless): #6155 fix on main cda85139; headless lanes also merge PR #6108. Never merged.
+# Scratch harness (round 6: debug watcher, drain 5s vs 30s, headless): #6155 fix on main cda85139; headless lanes also merge PR #6108. Never merged.
 name: llmd-6155-healthcheck
 
 on:
@@ -72,10 +72,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: cache-1, pr6108: "yes", headless: "yes"}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: cache-2, pr6108: "yes", headless: "yes"}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: nocache-1, pr6108: "yes", headless: "yes", nocache: "yes"}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: nocache-2, pr6108: "yes", headless: "yes", nocache: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: drain5-1, pr6108: "yes", headless: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: drain5-2, pr6108: "yes", headless: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: drain30-1, pr6108: "yes", headless: "yes", drain30: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: drain30-2, pr6108: "yes", headless: "yes", drain30: "yes"}
     name: e2e (${{ matrix.lane }}, run ${{ matrix.run }})
     steps:
       - uses: actions/checkout@v4
@@ -99,8 +99,10 @@ jobs:
             grep -n clusterIP test/e2e/artifacts/components/inference-gateway/services.yaml
           fi
           git log -3 --oneline
-          if [ "${{ matrix.control }}" != "yes" ]; then
-            git apply "$GITHUB_WORKSPACE/harness/upstream-scratch/llm-d-router-6155/hc.patch"
+          git apply "$GITHUB_WORKSPACE/harness/upstream-scratch/llm-d-router-6155/dbg.patch"
+          if [ "${{ matrix.drain30 }}" = "yes" ]; then
+            sed -i 's/^\thaDrainTimeout       = "5s"$/\thaDrainTimeout       = "30s"/; s/^\thaGracePeriodSeconds = int64(30)$/\thaGracePeriodSeconds = int64(60)/' test/coordinator/e2e/coordinator/rolling_restart_test.go
+            grep -n "haDrainTimeout       =\|haGracePeriodSeconds =" test/coordinator/e2e/coordinator/rolling_restart_test.go
           fi
           git diff --stat
           if [ -n "${{ matrix.focus }}" ]; then
@@ -116,10 +118,6 @@ jobs:
       - name: Builder image
         working-directory: r
         run: make -f Makefile.coord.mk image-build-builder
-      - name: Start the monitor
-        env:
-          NOCACHE: ${{ matrix.nocache }}
-        run: nohup bash "$GITHUB_WORKSPACE/harness/upstream-scratch/llm-d-router-6155/monitor.sh" > "$RUNNER_TEMP/monitor.log" 2>&1 &
       - name: Run the rolling restart spec
         working-directory: r
         env:
@@ -129,7 +127,7 @@ jobs:
       - name: Report
         if: always()
         run: |
-          echo "=== monitor ==="; head -60 "$RUNNER_TEMP/monitor.log"; grep -E " (ext_proc_epd::|pod )" "$RUNNER_TEMP/monitor.log" | tail -n 2000 || true
+          grep -E "DBG " "$RUNNER_TEMP/e2e.log" | head -n 3000 || true
           grep -A12 -E "^topology (envoy|router)" "$RUNNER_TEMP/e2e.log" | head -60 || true
           grep -E "requests per worker revision|handled per replacement|Ran [0-9]+ of [0-9]+ Specs|SUCCESS!|FAIL!" "$RUNNER_TEMP/e2e.log" || true
           grep -E "\[FAILED\]" "$RUNNER_TEMP/e2e.log" | head -5 || true

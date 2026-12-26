@@ -1,0 +1,125 @@
+diff --git a/test/coordinator/e2e/coordinator/rolling_restart_test.go b/test/coordinator/e2e/coordinator/rolling_restart_test.go
+index 2cdb94cb..93dc0bfd 100644
+--- a/test/coordinator/e2e/coordinator/rolling_restart_test.go
++++ b/test/coordinator/e2e/coordinator/rolling_restart_test.go
+@@ -173,6 +173,45 @@ var _ = ginkgo.Describe("Coordinator pipeline - two active replicas", func() {
+ 			time.Sleep(haTrafficWarmup)
+ 			ginkgo.By("Restarting " + name + " one replica at a time")
+ 			restartStart := time.Now()
++			dbgCtx, dbgStop := context.WithCancel(context.Background())
++			dbgDone := make(chan struct{})
++			go func() {
++				defer close(dbgDone)
++				for dbgCtx.Err() == nil {
++					ts := time.Now().UTC().Format("15:04:05.000")
++					pods, _ := testConfig.KubeCli.CoreV1().Pods(nsName).List(dbgCtx, metav1.ListOptions{LabelSelector: "app=" + name})
++					for _, p := range pods.Items {
++						ready := false
++						for _, c := range p.Status.Conditions {
++							if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
++								ready = true
++							}
++						}
++						ginkgo.GinkgoWriter.Printf("DBG %s pod %s ip=%s ready=%v deleting=%v phase=%s\n", ts, p.Name, p.Status.PodIP, ready, p.DeletionTimestamp != nil, p.Status.Phase)
++					}
++					eps, _ := testConfig.KubeCli.DiscoveryV1().EndpointSlices(nsName).List(dbgCtx, metav1.ListOptions{LabelSelector: "kubernetes.io/service-name=" + name})
++					for _, es := range eps.Items {
++						for _, e := range es.Endpoints {
++							ginkgo.GinkgoWriter.Printf("DBG %s eps %v ready=%v serving=%v terminating=%v\n", ts, e.Addresses, ptr.Deref(e.Conditions.Ready, false), ptr.Deref(e.Conditions.Serving, false), ptr.Deref(e.Conditions.Terminating, false))
++						}
++					}
++					envoys, _ := testConfig.KubeCli.CoreV1().Pods(nsName).List(dbgCtx, metav1.ListOptions{LabelSelector: "app=envoy"})
++					for _, e := range envoys.Items {
++						out, err := testConfig.KubeCli.CoreV1().Pods(nsName).ProxyGet("http", e.Name, "19001", "/clusters", nil).DoRaw(dbgCtx)
++						if err != nil {
++							ginkgo.GinkgoWriter.Printf("DBG %s clusters err %v\n", ts, err)
++							continue
++						}
++						for _, l := range strings.Split(string(out), "\n") {
++							if strings.HasPrefix(l, "ext_proc_epd::") && (strings.Contains(l, "::health_flags::") || strings.Contains(l, "::cx_connect_fail::") || strings.Contains(l, "::rq_error::") || strings.Contains(l, "::rq_success::") || strings.Contains(l, "::cx_active::")) {
++								ginkgo.GinkgoWriter.Printf("DBG %s %s\n", ts, l)
++							}
++						}
++					}
++					time.Sleep(500 * time.Millisecond)
++				}
++			}()
++			defer func() { dbgStop(); <-dbgDone }()
+ 			restartDeployment(nsName, name)
+ 			waitForRollout(nsName, name, before)
+ 			restartEnd := time.Now()
+diff --git a/test/coordinator/e2e/coordinator/setup_test.go b/test/coordinator/e2e/coordinator/setup_test.go
+index ca603142..32d66a6d 100644
+--- a/test/coordinator/e2e/coordinator/setup_test.go
++++ b/test/coordinator/e2e/coordinator/setup_test.go
+@@ -301,14 +301,18 @@ func renameEPPConfigVolume(docs []string, cmName string) []string {
+ }
+ 
+ // addEPPArgs adds --enable-endpoints-api for waitForWorkerRoles. Agentgateway
+-// uses plaintext gRPC and also needs --secure-serving=false. Requiring the
+-// anchor to match once prevents a manifest change from silently omitting or
+-// duplicating the flags.
++// uses plaintext gRPC and also needs --secure-serving=false. Envoy health
++// checks the EPP over gRPC on its ext_proc port, which answers only with
++// --health-checking, as the charts set it. Requiring the anchor to match once
++// prevents a manifest change from silently omitting or duplicating the flags.
+ func addEPPArgs(docs []string) []string {
+ 	const anchor = "        - --allow-experimental-plugins=true\n"
+ 	args := anchor + "        - --enable-endpoints-api\n"
+-	if gatewayKind == gatewayAgentgateway {
++	switch gatewayKind {
++	case gatewayAgentgateway:
+ 		args += "        - --secure-serving=false\n"
++	case gatewayEnvoy:
++		args += "        - --health-checking\n"
+ 	}
+ 	out := make([]string, len(docs))
+ 	matches := 0
+diff --git a/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy-3-epp.yaml b/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy-3-epp.yaml
+index 046cd2fb..c050a7e4 100644
+--- a/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy-3-epp.yaml
++++ b/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy-3-epp.yaml
+@@ -312,6 +312,9 @@ data:
+           health_checks:
+             - timeout: 2s
+               interval: 10s
++              # Envoy checks a cluster without traffic every 60s by default;
++              # the chart uses 1s.
++              no_traffic_interval: 1s
+               unhealthy_threshold: 3
+               healthy_threshold: 2
+               reuse_connection: true
+@@ -360,6 +363,9 @@ data:
+           health_checks:
+             - timeout: 2s
+               interval: 10s
++              # Envoy checks a cluster without traffic every 60s by default;
++              # the chart uses 1s.
++              no_traffic_interval: 1s
+               unhealthy_threshold: 3
+               healthy_threshold: 2
+               reuse_connection: true
+@@ -407,6 +413,9 @@ data:
+           health_checks:
+             - timeout: 2s
+               interval: 10s
++              # Envoy checks a cluster without traffic every 60s by default;
++              # the chart uses 1s.
++              no_traffic_interval: 1s
+               unhealthy_threshold: 3
+               healthy_threshold: 2
+               reuse_connection: true
+diff --git a/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml b/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
+index 7c05592b..1819592b 100644
+--- a/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
++++ b/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
+@@ -265,6 +265,9 @@ data:
+           health_checks:
+             - timeout: 2s
+               interval: 10s
++              # Envoy checks a cluster without traffic every 60s by default;
++              # the chart uses 1s.
++              no_traffic_interval: 1s
+               unhealthy_threshold: 3
+               healthy_threshold: 2
+               reuse_connection: true
