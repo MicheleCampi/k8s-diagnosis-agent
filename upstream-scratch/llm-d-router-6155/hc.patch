@@ -120,3 +120,59 @@ index ca603142..c8dd0f8d 100644
  // dumpGWExtProcStats prints the gateway's ext_proc filter and EPP cluster stats
  // (stream failures, connect failures, healthy members). Envoy answers a failed
  // ext_proc call with an empty 500 that no EPP or access log line explains, so
+diff --git a/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy-3-epp.yaml b/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy-3-epp.yaml
+index 046cd2fb..b97588fd 100644
+--- a/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy-3-epp.yaml
++++ b/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy-3-epp.yaml
+@@ -302,6 +302,11 @@ data:
+           # Fail fast on unreachable EPP connects so a stalled handshake does
+           # not stay pending in the HTTP/2 pool.
+           connect_timeout: 2s
++          # With a headless EPP Service, drop a pod IP at the first DNS refresh
++          # after it leaves the Service, even if its last health check passed,
++          # as the chart does.
++          dns_refresh_rate: 1s
++          ignore_health_on_host_removal: true
+           lb_policy: LEAST_REQUEST
+           circuit_breakers:
+             thresholds:
+@@ -350,6 +355,11 @@ data:
+           # Fail fast on unreachable EPP connects so a stalled handshake does
+           # not stay pending in the HTTP/2 pool.
+           connect_timeout: 2s
++          # With a headless EPP Service, drop a pod IP at the first DNS refresh
++          # after it leaves the Service, even if its last health check passed,
++          # as the chart does.
++          dns_refresh_rate: 1s
++          ignore_health_on_host_removal: true
+           lb_policy: LEAST_REQUEST
+           circuit_breakers:
+             thresholds:
+@@ -397,6 +407,11 @@ data:
+           # Fail fast on unreachable EPP connects so a stalled handshake does
+           # not stay pending in the HTTP/2 pool.
+           connect_timeout: 2s
++          # With a headless EPP Service, drop a pod IP at the first DNS refresh
++          # after it leaves the Service, even if its last health check passed,
++          # as the chart does.
++          dns_refresh_rate: 1s
++          ignore_health_on_host_removal: true
+           lb_policy: LEAST_REQUEST
+           circuit_breakers:
+             thresholds:
+diff --git a/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml b/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
+index 7c05592b..06d0c9dc 100644
+--- a/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
++++ b/test/e2e/artifacts/environments/dev/coordinator-e2e-infra/envoy.yaml
+@@ -255,6 +255,11 @@ data:
+           # Fail fast on unreachable EPP connects so a stalled handshake does
+           # not stay pending in the HTTP/2 pool.
+           connect_timeout: 2s
++          # With a headless EPP Service, drop a pod IP at the first DNS refresh
++          # after it leaves the Service, even if its last health check passed,
++          # as the chart does.
++          dns_refresh_rate: 1s
++          ignore_health_on_host_removal: true
+           lb_policy: LEAST_REQUEST
+           circuit_breakers:
+             thresholds:

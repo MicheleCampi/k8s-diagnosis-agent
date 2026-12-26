@@ -1,4 +1,4 @@
-# Scratch harness: #6155 fix on main cda85139; headless lanes also merge PR #6108. Never merged.
+# Scratch harness (round 2): #6155 fix on main cda85139; headless lanes also merge PR #6108. Never merged.
 name: llmd-6155-healthcheck
 
 on:
@@ -80,6 +80,7 @@ jobs:
           - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: headless-1, pr6108: "yes", headless: "yes"}
           - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: headless-2, pr6108: "yes", headless: "yes"}
           - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: headless-3, pr6108: "yes", headless: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: headless-control, pr6108: "yes", headless: "yes", control: "yes"}
     name: e2e (${{ matrix.lane }}, run ${{ matrix.run }})
     steps:
       - uses: actions/checkout@v4
@@ -103,7 +104,9 @@ jobs:
             grep -n clusterIP test/e2e/artifacts/components/inference-gateway/services.yaml
           fi
           git log -3 --oneline
-          git apply "$GITHUB_WORKSPACE/harness/upstream-scratch/llm-d-router-6155/hc.patch"
+          if [ "${{ matrix.control }}" != "yes" ]; then
+            git apply "$GITHUB_WORKSPACE/harness/upstream-scratch/llm-d-router-6155/hc.patch"
+          fi
           git diff --stat
           if [ -n "${{ matrix.focus }}" ]; then
             sed -i 's|ginkgo run --procs="${E2E_NUM_PROCS:-1}"|ginkgo run --focus "${{ matrix.focus }}" --procs="${E2E_NUM_PROCS:-1}"|' test/scripts/e2e-common.sh
