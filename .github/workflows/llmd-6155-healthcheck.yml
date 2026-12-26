@@ -1,4 +1,4 @@
-# Scratch harness (round 2): #6155 fix on main cda85139; headless lanes also merge PR #6108. Never merged.
+# Scratch harness (round 3): #6155 fix on main cda85139; headless lanes also merge PR #6108. Never merged.
 name: llmd-6155-healthcheck
 
 on:
@@ -75,12 +75,9 @@ jobs:
           - {lane: envoy, target: test-e2e-coordinator-run, focus: "", run: full-1}
           - {lane: envoy, target: test-e2e-coordinator-run, focus: "", run: full-2}
           - {lane: envoy, target: test-e2e-coordinator-3epp-run, focus: "", run: full-3epp}
+          - {lane: envoy, target: test-e2e-coordinator-run, focus: "", run: full-control, control: "yes"}
+          - {lane: envoy, target: test-e2e-coordinator-3epp-run, focus: "", run: full-3epp-control, control: "yes"}
           - {lane: agentgateway, target: test-e2e-coordinator-run, focus: "", run: full}
-          - {lane: router, target: test-e2e-coordinator-run, focus: "", run: full}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: headless-1, pr6108: "yes", headless: "yes"}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: headless-2, pr6108: "yes", headless: "yes"}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: headless-3, pr6108: "yes", headless: "yes"}
-          - {lane: envoy, target: test-e2e-coordinator-run, focus: "two active replicas", run: headless-control, pr6108: "yes", headless: "yes", control: "yes"}
     name: e2e (${{ matrix.lane }}, run ${{ matrix.run }})
     steps:
       - uses: actions/checkout@v4
